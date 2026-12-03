@@ -12,3 +12,5 @@
 .trial-steps{list-style:none;display:grid;gap:7px;margin:18px 0;padding:0}.trial-steps li{display:flex;align-items:center;gap:10px;color:#aebdc3;font-size:14px}.trial-steps li span{display:grid;place-items:center;width:25px;height:25px;border-radius:50%;background:#41525c;color:#fff;font-weight:700}.trial-steps li.current{color:#ffe1a6;font-weight:700}.trial-steps li.current span{background:#a77735}.trial-steps li.done span{background:#297c70}
 .trial-action{width:100%;min-height:44px}.trial-foot{display:flex;justify-content:space-between;gap:12px;margin-top:15px;font-size:12px}.trial-foot a{color:#dfc488}.trial-foot span{color:#acbdc7}
 @media(prefers-reduced-motion:reduce){.trial-dialog::backdrop{backdrop-filter:none}}
+
+.trial-register-quick{width:100%;margin-top:10px;border-color:#71858a;background:#22333b;color:#f0d7a8}
