@@ -62,6 +62,31 @@ const pairs = [
 ["Postfach","Mailbox"],["Neue Nachricht schreiben","Compose message"],["Nachricht senden","Send message"],["Nachricht schreiben","Write message"],["Empfänger","Recipient"],["Betreff","Subject"],["Nachricht","Message"],["Antworten","Reply"],["EINGANG","INBOX"],["GESENDET","SENT"],["Alle Meldungen gelesen","All notices read"],["Keine Nachrichten in diesem Ordner.","No messages in this folder."],["Alle gelesen","All read"],["Als gelesen markieren","Mark as read"],["Alle als gelesen markieren","Mark all as read"],["Ungelesen","Unread"],["Gelesen","Read"],["Neue Meldungen","New notices"],["Meldungen","Notices"],["Kampfberichte","Battle reports"],["Spionageberichte","Espionage reports"],["Spionage","Espionage"],["KOMMANDANTENNETZ","COMMANDER NETWORK"],["Spieler suchen","Find player"],["Kommandantenname suchen","Search commander name"],["Gefundene Kommandanten","Matching commanders"],["Suche starten","Start search"],["Gib mindestens drei Zeichen des Kommandantennamens ein.","Enter at least three characters of the commander name."],["Finde einen Kommandanten und eröffne einen privaten Direktkanal. Der Empfänger erhält eine Meldung im eigenen Postfach.","Find a commander and open a private channel. The recipient receives a notice in their mailbox."],
 ["Bauboost aktiv","Construction boost active"],["20× Tempo für Gebäude, Forschung und Schiffe","20× speed for buildings, research and ships"],["1 Std. Bauboost","1-hour construction boost"],["Speicherung läuft – bitte gleich erneut versuchen.","Saving in progress. Please try again shortly."],["Verbindung fehlgeschlagen","Connection failed"],["Anmeldung erforderlich","Sign-in required"],["Ungültige Anmeldung.","Invalid credentials."],["Dieser Kommandantenname ist bereits vergeben.","This commander name is already taken."],["Der Kommandantenname braucht 3–20 Zeichen.","Commander name must be 3–20 characters."],["Das Passwort braucht mindestens 8 Zeichen.","Password must contain at least 8 characters."],["Der Spielserver antwortet nicht. Starte ihn und lade die Seite neu.","The game server is not responding. Please reload and try again."],["Ziel außerhalb der Sichtweite.","Target is outside sensor range."],["Dieses Ziel ist nicht verfügbar.","This target is unavailable."],
 ["Schiff","Ship"],["Schiffe","Ships"],["Schritt","Step"],["Weiter","Next"],["Zurück","Back"],["Alle","All"],["Neu","New"],["Von","From"],["An","To"],["Welt","World"],["Welten","Worlds"],["Planeten","Planets"],["Planet","Planet"],["Punkte","Points"],["Rang","Rank"],["Stufe","Level"],["Sektoren","Sectors"],["Sektor","Sector"],["Reichweite","Range"],["Sensorreichweite","Sensor range"],["Sensorik","Sensors"],["Entfernung","Distance"],["sichtbar","visible"],["sichtbare Welten","visible worlds"],["bewohnt","inhabited"],["besiedelbar","colonizable"],["frei","free"],["leer","empty"],["unbekannt","unknown"],["Unbekannt","Unknown"],["Verfügbar","Available"],["verfügbar","available"],["Aktiv","Active"],["Energie","Energy"],["Metall","Metal"],["Kristall","Crystal"],["Rohstoffe","Resources"],["Flotte","Fleet"],["Infrastruktur","Infrastructure"],["Besitzer","Owner"],["Spieler","Player"],["Systeme","Systems"],["Speichern","Save"],["verbunden","connected"],["Information","Information"],["Einträge","Entries"],["Treffer","Matches"],["Ertrag","Yield"],["pro Stunde","per hour"],["Tag","Day"],["geöffnet","open"],["bauen","build"],["erforderlich","required"],["auswählen","select"],["erreicht","reached"],["zudem","also"],["und","and"],["oder","or"],["für","for"],["mit","with"],["von","of"],["je","per"],["bebaut","used"],["Ziel","Target"],["Startwelt","Origin"],["Tempo","Speed"],["Bauboost","Construction boost"],["Tempo für","Speed for"]
+["Guten Flug,","Welcome,"],
+["produziert weiter, auch wenn du nicht im Kontrollraum bist. Flotten, Baureihen und Meldungen bleiben hier im Blick.","Production continues while you're away. Your fleets, queues and alerts stay in view."],
+["Warteschlangen","Queues"],
+["belegt","in use"],
+["Kein Gebäude in Auftrag.","No buildings queued."],
+["Keine Forschung in Auftrag.","No research queued."],
+["Kein Schiff in Auftrag.","No ships queued."],
+["Imperiumsweit","Empire-wide"],
+["Zur Infrastruktur","Go to infrastructure"],
+["Zum Forschungslabor","Go to research lab"],
+["JETZT WEITERMACHEN","CONTINUE NOW"],
+["WÄHREND DER BAU LÄUFT","WHILE CONSTRUCTION IS RUNNING"],
+["Dein nächster Schritt ist bereit. Öffne den passenden Bereich, um den Auftrag zu planen.","Your next step is ready. Open the relevant section to plan your order."],
+["Du kannst weitere Aufträge in die Warteschlange setzen.","You can queue more orders while this one is running."],
+["Weitere Aufträge planen","Plan more orders"],
+["Jetzt ausbauen","Upgrade now"],
+["Grundausbau geschafft!","Core upgrades complete!"],
+["Erkunde die Galaxie und plane deine nächste Kolonie.","Explore the galaxy and plan your next colony."],
+["Zur Sternenkarte","Go to the star map"],
+["Schnelle Galaxie · ×10","Fast galaxy · ×10"],
+["Schnelle Galaxie startet bald","Fast galaxy starts soon"],
+["Neue Bau-, Forschungs- und Werftaufträge sowie die Rohstoffförderung laufen zehnmal schneller. PvP-Angriffe brauchen mindestens drei Minuten Anflugzeit.","Construction, research and shipyard queues, as well as resource production, run ten times faster. PvP attacks have a minimum travel time of three minutes."],
+["Kampfsimulator","Battle simulator"],
+["Freunde einladen","Invite friends"],
+["Tagesmissionen & Saison","Daily missions & season"]
 ];
 const dictionary=new Map(pairs);
 const escapeRegex=text=>text.replace(/[.*+?^$\{\}()|[\]\\]/g,"\\$&");
