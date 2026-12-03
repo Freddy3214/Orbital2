@@ -6,7 +6,7 @@
 
 Build colonies, research technologies and command fleets. Try cargo missions, scouting, timed attacks and six clearly identified NPC factions. This small indie alpha is looking for early players and constructive feedback — it is not a finished, large-scale competitive MMO. The playable demo lets you build, research and try the shipyard. It resets on reload. Saved multiplayer play requires a free account.
 
-**Kurzer Einstieg auf Deutsch:** [Kurzmission sofort spielen](https://orbital-foundry-preview.onrender.com/) · [Testrunde „Erste Kolonie“ am 28.–29. November](https://orbital-foundry-game.onrender.com/expedition.html?utm_source=github&utm_medium=readme&utm_campaign=first_colony)
+**Kurzer Einstieg auf Deutsch:** [Ziele für deine erste Kolonie – jederzeit spielbar](https://orbital-foundry-game.onrender.com/expedition.html?utm_source=github&utm_medium=readme&utm_campaign=first_colony_evergreen)
 
 ![Orbital Foundry space battle](public/assets/login-battle-v1.webp)
 
