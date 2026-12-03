@@ -10,7 +10,7 @@ document.addEventListener("click", async event => {
   const url = new URL(expedition ? "/expedition.html" : "/discover.html", location.origin);
   url.searchParams.set("utm_source", "player");
   url.searchParams.set("utm_medium", "share");
-  if (expedition) url.searchParams.set("utm_campaign", "first_colony");
+  url.searchParams.set("utm_campaign", expedition ? "first_colony" : "friend_invite");
   const text = expedition
     ? "Orbital Foundry: Teste deine erste Kolonie / Try your first colony."
     : "Orbital Foundry: Kostenloses Weltraum-Strategiespiel / Free browser space strategy.";
