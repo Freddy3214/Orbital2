@@ -156,7 +156,7 @@ export function createAnalytics({ pool, filePath, getAccounts, ipHashKey = '', i
     const today = Date.now();
     const cutoff = Date.parse(`${dateKey(today - (span - 1) * DAY)}T00:00:00.000Z`);
     const rows = pool
-      ? (await pool.query('SELECT visited_at, source, ip_hash FROM traffic_sessions WHERE visited_at >= $1', [cutoff])).rows.map(row => ({ at: Number(row.visited_at), source: row.source, ipHash: row.ip_hash }))
+      ? (await pool.query('SELECT visited_at, source, medium, campaign, ip_hash FROM traffic_sessions WHERE visited_at >= $1', [cutoff])).rows.map(row => ({ at: Number(row.visited_at), source: row.source, medium: row.medium, campaign: row.campaign, ipHash: row.ip_hash }))
       : Object.values(local.sessions).filter(row => row.at >= cutoff);
     const eventRows = pool
       ? (await pool.query('SELECT event_name FROM traffic_events WHERE visited_at >= $1', [cutoff])).rows.map(row => row.event_name)
@@ -164,11 +164,34 @@ export function createAnalytics({ pool, filePath, getAccounts, ipHashKey = '', i
     const funnel = Object.fromEntries([...FUNNEL_EVENTS].map(name => [name, eventRows.filter(event => event === name).length]));
     const signupSources = new Map();
     const attributed = pool
-      ? (await pool.query(`SELECT s.source FROM traffic_events e JOIN traffic_sessions s USING (session_id)
-          WHERE e.event_name = 'signup_success' AND e.visited_at >= $1`, [cutoff])).rows.map(row => row.source)
+      ? (await pool.query(`SELECT s.source, s.medium, s.campaign FROM traffic_events e JOIN traffic_sessions s USING (session_id)
+          WHERE e.event_name = 'signup_success' AND e.visited_at >= $1`, [cutoff])).rows.map(row => ({ source: row.source, medium: row.medium, campaign: row.campaign }))
       : Object.entries(local.events).filter(([key, row]) => key.endsWith(':signup_success') && row.at >= cutoff)
-          .map(([key]) => local.sessions[key.slice(0, 32)]?.source).filter(Boolean);
-    for (const source of attributed) signupSources.set(source, (signupSources.get(source) || 0) + 1);
+          .map(([key]) => {
+              const session = local.sessions[key.slice(0, 32)];
+              return session ? { source: session.source, medium: session.medium || '', campaign: session.campaign || '' } : null;
+            }).filter(Boolean);
+    const signupCampaigns = new Map();
+    for (const item of attributed) {
+      const source = typeof item === 'string' ? item : item.source;
+      const medium = typeof item === 'string' ? '' : item.medium || '';
+      const campaign = typeof item === 'string' ? '' : item.campaign || '';
+      signupSources.set(source, (signupSources.get(source) || 0) + 1);
+      if (campaign) {
+        const key = `${source}:${medium}:${campaign}`;
+        const current = signupCampaigns.get(key) || { source, medium, campaign, signups: 0 };
+        current.signups++;
+        signupCampaigns.set(key, current);
+      }
+    }
+    const campaigns = new Map();
+    for (const row of rows) {
+      if (!row.campaign) continue;
+      const key = `${row.source}:${row.medium || ''}:${row.campaign}`;
+      const current = campaigns.get(key) || { source: row.source, medium: row.medium || '', campaign: row.campaign, visits: 0 };
+      current.visits++;
+      campaigns.set(key, current);
+    }
     const firstVisit = pool
       ? Number((await pool.query('SELECT MIN(visited_at) AS first_visit FROM traffic_sessions')).rows[0]?.first_visit ?? Infinity)
       : Object.values(local.sessions).reduce((first, row) => Math.min(first, row.at), Infinity);
@@ -198,6 +221,8 @@ export function createAnalytics({ pool, filePath, getAccounts, ipHashKey = '', i
       weeklyActivePlayers: countWeeklyPlayers(accounts, today, isTestAccount),
       funnel,
       signupSources: [...signupSources].map(([source, signups]) => ({ source, signups })).sort((a, b) => b.signups - a.signups || a.source.localeCompare(b.source)),
+      signupCampaigns: [...signupCampaigns.values()].sort((a, b) => b.signups - a.signups || a.campaign.localeCompare(b.campaign)),
+      campaigns: [...campaigns.values()].sort((a, b) => b.visits - a.visits || a.campaign.localeCompare(b.campaign)),
       daily: [...daily.values()].reverse(),
       sources: [...sources].map(([source, visits]) => ({ source, visits })).sort((a, b) => b.visits - a.visits || a.source.localeCompare(b.source)),
       countingSince: Number.isFinite(firstVisit) ? new Date(firstVisit).toISOString() : null,
