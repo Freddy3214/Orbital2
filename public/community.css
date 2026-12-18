@@ -31,3 +31,7 @@
 .ranking-tabs { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 16px; }
 .ranking-tabs button[aria-pressed="true"] { border-color:#d5b477; color:#ffe2ab; background:#6b512b66; }
 @media(max-width:700px) { .ranking-tabs button { min-height:44px; } .ranking-tabs + .view-heading + .contact-console { overflow-x:auto; } .ranking-tabs ~ .contact-console { overflow-x:auto; } }
+
+.feedback-invite-actions { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-top:16px; }
+.feedback-invite-actions form { margin:0; }
+.feedback-invite { max-width:min(440px,calc(100vw - 32px)); }
