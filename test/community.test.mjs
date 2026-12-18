@@ -1,0 +1,41 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { emptyCommunity, communityAction, communitySnapshot } from "../community.mjs";
+import { activity, claimEngagement, updateEngagement, recordEconomy, weekKey } from "../public/engagement.js";
+const player = id => ({id,username:id,state:{revision:0,activePlanetId:id,planets:[{id,resources:{metal:10000,crystal:10000,tritium:10000},buildings:{metalMine:2,researchLab:1}}],research:{},ships:{}}});
+const score = s => s.planets.length*100;
+test("Alliance membership, roles and chat persist in snapshots",()=>{
+ const w=emptyCommunity(), a=player("Alpha"), b=player("Beta"), list=[a,b];
+ communityAction(w,list,a.id,"alliance-create",{name:"Sternbund"});
+ communityAction(w,list,b.id,"alliance-join",{id:w.alliances[0].id});
+ communityAction(w,list,a.id,"alliance-role",{id:b.id});
+ communityAction(w,list,b.id,"alliance-chat",{body:"Hallo"});
+ const snap=communitySnapshot(w,list,a.id,score);
+ assert.equal(snap.chat[0].body,"Hallo");
+ assert.equal(snap.alliances[0].members[1].role,"officer");
+});
+test("Trade reserves goods, transfers once and counts completion",()=>{
+ const w=emptyCommunity(), a=player("Alpha"), b=player("Beta"), list=[a,b];
+ communityAction(w,list,a.id,"trade-create",{give:"metal",quantity:100,ask:"crystal",price:50});
+ assert.equal(a.state.planets[0].resources.metal,9900);
+ const id=w.offers[0].id;
+ communityAction(w,list,b.id,"trade-accept",{id});
+ assert.equal(a.state.planets[0].resources.crystal,10050);
+ assert.equal(b.state.planets[0].resources.metal,10100);
+ assert.equal(w.offers.length,0);
+ assert.equal(b.state.engagement.counts.trade,1);
+ assert.throws(()=>communityAction(w,list,b.id,"trade-accept",{id}));
+});
+test("Goals, score history and economy buckets",()=>{
+ const a=player("Alpha"), now=Date.parse("2026-12-18T12:00:00Z");
+ assert.equal(weekKey(now),"2026-12-14");
+ activity(a.state,"scout",2,now);
+ assert.equal(claimEngagement(a.state,"scout",now),null);
+ assert.throws(()=>claimEngagement(a.state,"scout",now));
+ const next=structuredClone(a.state); next.research.energyTech=1;
+ updateEngagement(a.state,next,123,now);
+ assert.equal(next.engagement.counts.research,1);
+ assert.equal(next.engagement.scoreHistory.at(-1).score,123);
+ recordEconomy(next,"produced",{metal:100},now,3600000);
+ assert.equal(next.economyHistory.reduce((s,b)=>s+b.produced.metal,0),100);
+});
