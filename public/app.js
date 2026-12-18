@@ -237,6 +237,10 @@ const MISSIONS = {
 let state = null;
 let activeView = DEMO_MINE_START ? "buildings" : "overview";
 let leaderboard = [];
+let allianceLeaderboard = null;
+let rankingMode = "players";
+let lastAllianceRankingFetch = 0;
+let allianceRankingLoading = false;
 let saveTimer = null;
 let lastAutoSave = Date.now();
 let lastFullRender = 0;
@@ -786,6 +790,19 @@ async function save({ quiet = false } = {}) {
   } finally {
     isSaving = false;
   }
+}
+
+async function fetchAllianceRanking(force=false) {
+  if (allianceRankingLoading || (!force && Date.now()-lastAllianceRankingFetch<12000)) return;
+  allianceRankingLoading = true;
+  lastAllianceRankingFetch = Date.now();
+  try {
+    const response = await fetch("/api/alliance-ranking");
+    if (!response.ok) return;
+    allianceLeaderboard = await response.json();
+    if (activeView === "ranking" && rankingMode === "alliances") render({live:true});
+  } catch { /* Retry on the next refresh. */ }
+  finally { allianceRankingLoading = false; }
 }
 
 async function fetchLeaderboard() {
@@ -1511,7 +1528,21 @@ async function submitFeedback(form) {
   finally { button.disabled = false; }
 }
 function rankingView() {
-  return tablePanel("Rangliste · alle Kommandanten", ["Rang", "Kommandant", "Punktzahl", "Planeten"], leaderboard.map((p, i) => `<tr class="${p.commander === state.commander ? "selected" : ""}"><td>${i + 1}</td><td>${escapeHtml(p.commander)}${onlineMark(p)}</td><td>${formatNumber(p.score)}</td><td>${p.planets}</td></tr>`)) + `<p class="view-note">Punkte: 12 × Stufe² je Gebäude/Forschung + 4 je Schiff. Aktuell ${leaderboard.length} Spieler.</p>`;
+  const tabs = `<div class="ranking-tabs" aria-label="Ranglisten">
+    <button class="secondary-button ${rankingMode==="players"?"active":""}" data-ranking-mode="players" aria-pressed="${rankingMode==="players"}">Spieler</button>
+    <button class="secondary-button ${rankingMode==="alliances"?"active":""}" data-ranking-mode="alliances" aria-pressed="${rankingMode==="alliances"}">Allianzen</button>
+  </div>`;
+  if (rankingMode === "alliances") {
+    const rows = allianceLeaderboard || [];
+    return tabs + tablePanel("Allianzrangliste",["Rang","Allianz","Mitglieder","Gesamtpunkte"],rows.map((p,i)=>
+      `<tr><td>${i+1}</td><td>${escapeHtml(p.name)}</td><td>${formatNumber(p.members)}</td><td><strong>${formatNumber(p.score)}</strong></td></tr>`)) +
+      `<p class="view-note">${allianceLeaderboard===null?"Allianzen werden geladen …":rows.length?"Die Punkte sind die Summe aller Mitgliedspunkte.":"Noch keine Allianzen vorhanden."}</p>`;
+  }
+  return tabs + tablePanel("Spielerrangliste", ["Rang","Kommandant","Gesamt","Flotte","Gebäude","Forschung","Planeten"], leaderboard.map((p,i)=>
+    `<tr class="${p.commander===state.commander?"selected":""}"><td>${i+1}</td><td>${escapeHtml(p.commander)}${onlineMark(p)}</td>
+    <td><strong>${formatNumber(p.score)}</strong></td><td>${formatNumber(p.breakdown?.fleet)}</td><td>${formatNumber(p.breakdown?.buildings)}</td>
+    <td>${formatNumber(p.breakdown?.research)}</td><td>${p.planets}</td></tr>`)) +
+    `<p class="view-note">Gebäude und Forschung ergeben je 12 × Stufe² Punkte, jedes Schiff zählt 4 Punkte. Gesamt ist die Summe der drei Kategorien.</p>`;
 }
 function storageForecast(amount, capacity, hourlyRate) {
   if (amount >= capacity) return { label: "Voll · Produktion pausiert", warning: true };
@@ -2215,6 +2246,7 @@ $("#nav").addEventListener("click", (event) => {
   content.focus({ preventScroll: true });
   window.scrollTo({ top: 0, behavior: "smooth" });
   if (["overview", "ranking"].includes(activeView)) fetchLeaderboard();
+  if (activeView==="ranking" && rankingMode==="alliances") fetchAllianceRanking();
   if (activeView === "galaxy") fetchGalaxy({ force: true });
   if (activeView === "events") fetchEvents({ force: true });
   if (communityViews.includes(activeView)) fetchCommunity(true);
@@ -2310,6 +2342,13 @@ content.addEventListener("wheel", event => {
 content.addEventListener("click", (event) => {
   const button = event.target.closest("button");
   if (!button || button.disabled) return;
+  if (button.dataset.rankingMode) {
+    rankingMode=button.dataset.rankingMode;
+    render();
+    if (rankingMode==="alliances") fetchAllianceRanking(true);
+    else fetchLeaderboard();
+    return;
+  }
   if (handleCommunityClick(event)) return;
   if (IS_DEMO && !Object.keys(button.dataset).some(key => DEMO_ACTIONS.has(key))) {
     toast("Für diese Aktion brauchst du einen Account.");
@@ -2583,6 +2622,7 @@ setInterval(() => {
     save({ quiet: true });
   }
   if (["overview", "ranking"].includes(activeView)) fetchLeaderboard();
+  if (activeView==="ranking" && rankingMode==="alliances") fetchAllianceRanking();
   if (activeView === "galaxy") fetchGalaxy();
   if (activeView === "events" || state.eventFlights?.length) fetchEvents();
   if (communityViews.includes(activeView)) fetchCommunity();
