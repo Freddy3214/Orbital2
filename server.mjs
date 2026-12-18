@@ -16,6 +16,7 @@ import { createAnalytics } from "./analytics.mjs";
 import { createFeedbackService } from "./feedback.mjs";
 import { activity, updateEngagement, cleanEconomyHistory } from "./public/engagement.js";
 import { emptyCommunity, communityAction, communitySnapshot } from "./community.mjs";
+import { scoreBreakdown, allianceRanking } from "./ranking.mjs";
 import { isNpcRaidFavorable } from "./npc-policy.mjs";
 import { createEventWorld, refreshEventWorld, publicEventWorld, startEventFlight, settleEventFlights } from "./galaxy-events.mjs";
 
@@ -1251,12 +1252,7 @@ function clearSession(request, response) {
   response.setHeader("Set-Cookie", "of_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0");
 }
 function publicAccount(account) { return { username: account.username, createdAt: account.createdAt }; }
-function score(player) {
-  const planetBuildings = (player.planets || []).flatMap((planet) => Object.values(planet.buildings || {}));
-  const values = [...(planetBuildings.length ? planetBuildings : Object.values(player.buildings || {})), ...Object.values(player.research || {})];
-  const fleet = Object.values(player.ships || {}).reduce((sum, count) => sum + Number(count || 0) * 4, 0);
-  return Math.floor(values.reduce((sum, level) => sum + Number(level || 0) ** 2 * 12, 0) + fleet);
-}
+function score(player) { return scoreBreakdown(player).total; }
 function isSafeState(state) {
   return Boolean(state && typeof state === "object" && state.resources && typeof state.resources === "object" &&
     state.buildings && typeof state.buildings === "object" && state.research && typeof state.research === "object" &&
@@ -1571,13 +1567,17 @@ const server = createServer(async (request, response) => {
       await feedback.submit(current.account.username, body);
       return json(response, 201, { ok: true });
     }
+    if (request.method === "GET" && url.pathname === "/api/alliance-ranking") {
+      const [world,accounts] = await Promise.all([readCommunity(),allAccounts()]);
+      return json(response,200,allianceRanking(world,accounts.filter(a=>!npcConfig(a))));
+    }
     if (request.method === "GET" && url.pathname === "/api/leaderboard") {
       const viewer = await authenticatedAccount(request);
       const showPresence = Boolean(viewer && hasTestGrantAccess(viewer.account));
       const now = Date.now();
       const online = new Set(showPresence ? [...sessions.values()].filter(session => session.expiresAt > now && now - session.lastSeen < 45000).map(session => session.key) : []);
       const ranking = (await allAccounts()).filter(account=>!npcConfig(account)).map((account) => ({
-        commander: account.username, score: score(account.state), planets: account.state.planets?.length || 1,
+        commander: account.username, score: score(account.state), breakdown: scoreBreakdown(account.state), planets: account.state.planets?.length || 1,
         ...(showPresence ? { online: online.has(accountKey(account.username)) } : {}),
       })).sort((a, b) => b.score - a.score || a.commander.localeCompare(b.commander, "de"));
       return json(response, 200, ranking);
