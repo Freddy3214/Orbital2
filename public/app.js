@@ -806,7 +806,6 @@ async function fetchAllianceRanking(force=false) {
 }
 
 async function fetchLeaderboard() {
-  if (IS_DEMO) return;
   if (!state || Date.now() - lastLeaderboardFetch < 12_000) return;
   lastLeaderboardFetch = Date.now();
   try {
