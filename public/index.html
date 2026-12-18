@@ -65,6 +65,7 @@
     .order-panel .order-shortcut { margin-top: 10px; }
   </style>
     <link rel="stylesheet" href="/feedback.css?v=1" />
+    <link rel="stylesheet" href="/community.css?v=1" />
   </head>
   <body>
     <div class="starfield" aria-hidden="true"></div>
@@ -92,6 +93,8 @@
           <button data-view="overview" class="active"><span>◉</span> Kommando</button>
           <button data-view="buildings"><span>▦</span> Infrastruktur</button>
           <button data-view="economy"><span>◈</span> Wirtschaft</button>
+          <button data-view="imperium"><span>▤</span> Imperium</button>
+          <button data-view="goals"><span>◎</span> Missionen</button>
           <button data-view="research"><span>⌬</span> Forschung</button>
           <button data-view="career"><span>★</span> Karriere</button>
           <button data-view="shipyard"><span>➤</span> Werft</button>
@@ -102,6 +105,9 @@
           <button data-view="simulator"><span>⚔</span> Kampfsimulator</button>
           <h2>Spielermenü</h2>
           <button data-view="messages"><span>✉</span> Nachrichten</button>
+          <button data-view="alliance"><span>♜</span> Allianzen</button>
+          <button data-view="market"><span>⇄</span> Handelsplatz</button>
+          <button data-view="profile"><span>◇</span> Profile</button>
           <button data-view="feedback"><span>✎</span> Feedback</button>
           <button data-view="players"><span>⌕</span> Spielersuche</button>
           <button data-view="log"><span>≡</span> Ereignislog</button>
@@ -112,6 +118,7 @@
           <button data-view="help"><span>?</span> Hilfe & Bildnachweise</button>
           <p class="nav-info">Tiefraumsensorik erweitert deinen Sichtkreis. Aufklärsonden enthüllen Details fremder Welten.</p>
         </nav>
+        <label class="mobile-section-picker">Bereich<select id="mobile-section" aria-label="Spielbereich auswählen"></select></label>
         <div class="sidebar-invite"><button type="button" class="secondary-button" data-share-game>Freunde einladen</button><small data-share-status role="status" style="display:block;overflow-wrap:anywhere"></small></div>
         <div class="sidebar-footer"><span>SERVER</span><strong>EU-TEST-01</strong><small id="save-state">verbunden</small></div>
       </aside>
@@ -159,7 +166,7 @@
     <dialog id="trial-dialog" class="trial-dialog" aria-label="Orbital Foundry Kurzmission"></dialog>
   <script type="module" src="/analytics.js?v=4"></script>
     <script type="module" src="/trial.js?v=3"></script>
-    <script type="module" src="/app.js?v=20261218-feedback-inbox-npc"></script>
+    <script type="module" src="/app.js?v=20261218-community-1"></script>
     <script type="module" src="/promo.js?v=20261123-invite"></script>
   <script type="module" src="/pwa.js?v=1"></script>
     <script type="module" src="/entry.js?v=1"></script>
