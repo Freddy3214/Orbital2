@@ -289,8 +289,6 @@ let messageSubject = "";
 let messageBody = "";
 let canGrantTestResources = false;
 let feedbackDraft = "";
-let feedbackInbox = [];
-let feedbackInboxLoaded = false;
 
 const PLANET_TYPES = {
   temperate: { name: "Gemäßigte Welt", terrain: "Grünland, Meere und Gebirgsketten (+5 % alle Erträge)", position: "0% 0%", accent: "cyan", bonus: { metal: 1.05, crystal: 1.05, tritium: 1.05, solar: 1.05 } },
@@ -758,7 +756,19 @@ async function save({ quiet = false } = {}) {
       return false;
     }
     if (!response.ok) throw new Error("Speichern fehlgeschlagen");
-    state.revision = (await response.json()).revision;
+    const saved = await response.json();
+    state.revision = saved.revision;
+    if (canGrantTestResources && Array.isArray(saved.messages)) {
+      const known = new Set((state.messages || []).map(item => item.id));
+      const read = new Set((state.messages || []).filter(item => item.read).map(item => item.id));
+      const incoming = saved.messages.find(item => !known.has(item.id) && item.direction === "inbound");
+      state.messages = saved.messages.map(item => ({ ...item, read: item.read || read.has(item.id) }));
+      if (Array.isArray(saved.notifications)) {
+        const readNotices = new Set((state.notifications || []).filter(item => item.read).map(item => item.id));
+        state.notifications = saved.notifications.map(item => ({ ...item, read: item.read || readNotices.has(item.id) }));
+      }
+      if (incoming) { toast("Neues Feedback von " + incoming.sender); render({ live: true }); }
+    }
     if (status) status.textContent = "gespeichert";
     if (!quiet) toast("Spielstand übertragen.");
     return true;
@@ -1326,28 +1336,13 @@ function tablePanel(title, headings, rows) {
   return `<section class="view-heading"><h1>${title}</h1></section><section class="contact-console"><table><thead><tr>${headings.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></section>`;
 }
 function feedbackView() {
-  const inbox = canGrantTestResources ? `<section class="feedback-inbox"><h2>Eingereichtes Feedback</h2>
-    <p class="view-note">Die letzten 100 Vorschläge. Der Versandstatus wird hier ebenfalls angezeigt.</p>
-    ${!feedbackInboxLoaded ? '<p>Feedback wird geladen …</p>' : feedbackInbox.length ? feedbackInbox.map(row => `<article class="feedback-entry"><strong>${escapeHtml(row.commander)}</strong>
-      <small>${new Date(Number(row.createdAt)).toLocaleString()} · ${row.deliveredAt ? "Per Mail versendet" : "Mailversand ausstehend"}</small>
-      <p>${escapeHtml(row.body)}</p></article>`).join("") : '<p>Noch kein Feedback eingegangen.</p>'}
-    </section>` : "";
   return `<section class="view-heading"><h1>Feedback</h1><p>Was können wir an Orbital Foundry verbessern?</p></section>
     ${IS_DEMO ? '<p class="view-note">Zum Einreichen bitte anmelden.</p>' : `<form id="feedback-form" class="feedback-form">
       <label for="feedback-body">Dein Verbesserungsvorschlag</label>
       <textarea id="feedback-body" name="body" minlength="10" maxlength="1200" required placeholder="Beschreibe deine Idee …">${escapeHtml(feedbackDraft)}</textarea>
+      <small>Dein Vorschlag wird an Lord Fredos internes Postfach weitergeleitet.</small>
       <button type="submit" class="primary-button">Feedback senden</button>
-    </form>`}${inbox}`;
-}
-async function fetchFeedbackInbox() {
-  if (!canGrantTestResources || IS_DEMO) return;
-  try {
-    const response = await fetch("/api/feedback");
-    if (!response.ok) return;
-    feedbackInbox = await response.json();
-    feedbackInboxLoaded = true;
-    if (activeView === "feedback") render({ live: true });
-  } catch { /* The form remains available if the inbox cannot be loaded. */ }
+    </form>`}`;
 }
 async function submitFeedback(form) {
   const body = String(new FormData(form).get("body") || "").trim();
@@ -1361,7 +1356,6 @@ async function submitFeedback(form) {
     feedbackDraft = "";
     form.reset();
     toast("Danke! Dein Feedback wurde eingereicht.");
-    if (canGrantTestResources) fetchFeedbackInbox();
   } catch (error) { toast(error.message || "Feedback konnte nicht gesendet werden.", true); }
   finally { button.disabled = false; }
 }
@@ -2071,7 +2065,6 @@ $("#nav").addEventListener("click", (event) => {
   if (["overview", "ranking"].includes(activeView)) fetchLeaderboard();
   if (activeView === "galaxy") fetchGalaxy({ force: true });
   if (activeView === "events") fetchEvents({ force: true });
-  if (activeView === "feedback") fetchFeedbackInbox();
 });
 content.addEventListener("input", event => {
   if (event.target.id === "feedback-body") feedbackDraft = event.target.value;
