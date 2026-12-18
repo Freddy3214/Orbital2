@@ -500,6 +500,7 @@ async function updateAccountState(key, state) {
     tradeXp: Math.max(asWholeNumber(previous.state.career?.tradeXp), asWholeNumber(state.career?.tradeXp)),
   };
   state.progression = previous.state.progression || {};
+  state.feedbackInviteSeenAt = previous.state.feedbackInviteSeenAt || 0;
   updateEngagement(previous.state,state,score(state));
   const today = new Date().toISOString().slice(0,10);
   const point = state.engagement.scoreHistory.at(-1);
@@ -1444,8 +1445,12 @@ const server = createServer(async (request, response) => {
       const account = key && await accountByKey(key);
       if (!account || npcConfig(account) || !(await passwordMatches(password, account.password))) return json(response, 401, { error: "Name oder Passwort ist nicht korrekt." });
       issueSession(response, key);
-      const liveAccount = await mutate(() => withEventAccount(key));
-      return json(response, 200, { user: publicAccount(account), state: liveAccount.state, capabilities: { testGrant: hasTestGrantAccess(account) } });
+      const liveAccount = await mutate(() => withEventAccount(key, current => {
+        const showFeedbackInvite = !current.state.feedbackInviteSeenAt;
+        if (showFeedbackInvite) current.state.feedbackInviteSeenAt = Date.now();
+        return { showFeedbackInvite };
+      }));
+      return json(response, 200, { user: publicAccount(account), state: liveAccount.state, showFeedbackInvite: liveAccount.showFeedbackInvite, capabilities: { testGrant: hasTestGrantAccess(account) } });
     }
     if (request.method === "POST" && url.pathname === "/api/auth/logout") {
       clearSession(request, response);
