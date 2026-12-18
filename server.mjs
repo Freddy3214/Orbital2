@@ -14,6 +14,7 @@ import {atomicJsonWriter} from "./storage.mjs";
 import {parseCookies,readJsonBody,createRequestGuard} from "./request-safety.mjs";
 import { createAnalytics } from "./analytics.mjs";
 import { createFeedbackService } from "./feedback.mjs";
+import { isNpcRaidFavorable } from "./npc-policy.mjs";
 import { createEventWorld, refreshEventWorld, publicEventWorld, startEventFlight, settleEventFlights } from "./galaxy-events.mjs";
 
 const rawScrypt = promisify(scryptCallback);
@@ -30,7 +31,7 @@ const port = Number(process.env.PORT || 4173);
 const { Pool } = pg;
 const pool = process.env.DATABASE_URL ? new Pool({ connectionString: process.env.DATABASE_URL }) : null;
 const sessions = new Map();
-const feedback = createFeedbackService({ pool, filePath: process.env.FEEDBACK_FILE || join(dirname(accountFile), "feedback.json") });
+const feedback = createFeedbackService({ pool, filePath: process.env.FEEDBACK_FILE || join(dirname(accountFile), "feedback.json"), deliver: deliverFeedbackToInbox });
 const sessionLifetime = 1000 * 60 * 60 * 24 * 30;
 const LEVEL_CAP = 100;
 const GALAXY_SPAN = 220;
@@ -155,7 +156,7 @@ function createNpcAccount(config, anchor, now) {
   state.research.avionics = tier-1;
   state.buildBoostFrom = 0;
   state.buildBoostUntil = 0;
-  state.npc = { tier, passive:Boolean(config.passive), updatedAt:now, repairedAt:now, nextActionAt:now+(30+NPC_FACTIONS.indexOf(config)*5)*60_000, nextKind:"spy" };
+  state.npc = { tier, passive:Boolean(config.passive), updatedAt:now, repairedAt:now, nextActionAt:now+npcWait(now,6,18,config.id), nextKind:"spy", policyVersion:2 };
   return {id:`npc-${config.id}`,username:config.name,createdAt:now,password:{salt:"",hash:""},state};
 }
 function replenishNpc(account, now) {
@@ -180,6 +181,27 @@ function replenishNpc(account, now) {
     meta.repairedAt = now;
   }
 }
+function npcWait(now, minHours, maxHours, seed) {
+  return (minHours + (stableHash(seed + ":" + Math.floor(now / NPC_HOUR)) % (maxHours - minHours + 1))) * NPC_HOUR;
+}
+function npcRaidFleet(npc, tier, now) {
+  const variant = stableHash(npc.id + ":" + Math.floor(now / (24 * NPC_HOUR))) % 3;
+  const desired = tier === 2
+    ? { interceptor: 2 + variant % 2, frigate: variant === 2 ? 1 : 0, cargoDrone: 2 }
+    : { interceptor: 3 + variant, frigate: 1 + variant % 2, cruiser: variant === 1 ? 1 : 0, cargoDrone: 2 + variant };
+  return Object.fromEntries(Object.entries(desired).map(([key,n])=>[key,Math.min(n,asWholeNumber(npc.state.ships[key]))]));
+}
+function npcCanWin(npc, player, fleet, now) {
+  const report = knownSpyReport(npc.state, signalId(player));
+  const planet = primaryPlanet(player);
+  return isNpcRaidFavorable({
+    fleet, report, now, career: npc.state.career?.path || null,
+    attackerAvionics: asWholeNumber(npc.state.research?.avionics) + (npc.state.career?.path === "warrior" ? 2 : 0),
+    defenderAvionics: asWholeNumber(player.state.research?.avionics),
+    defenderFleet: player.state.ships || {}, defenses: planet.defenses || {},
+    buildings: planet.buildings || player.state.buildings || {}
+  });
+}
 function applyNpcWorld(accounts, now, allowActions = true) {
   const changed = new Set();
   const humans = accounts.filter(account=>!npcConfig(account));
@@ -194,30 +216,40 @@ function applyNpcWorld(accounts, now, allowActions = true) {
     replenishNpc(npc,now);
     changed.add(npc);
     const meta = npc.state.npc;
+    if (meta.policyVersion !== 2) {
+      meta.policyVersion = 2;
+      meta.nextActionAt = Math.max(asWholeNumber(meta.nextActionAt), now + npcWait(now,6,18,npc.id));
+    }
     if (!allowActions || meta.passive || meta.nextActionAt > now || npc.state.pvpFlights?.length) continue;
-    meta.nextActionAt = now + 10*60_000;
     const spy = meta.nextKind !== "raid";
+    const tier = npcConfig(npc).tier;
+    const raidFleet = npcRaidFleet(npc,tier,now);
+    const probes = Math.min(12,asWholeNumber(npc.state.ships.spyProbe));
+    meta.nextActionAt = now + npcWait(now,6,12,npc.id + ":retry");
+    if (spy ? probes < 4 : !Object.values(raidFleet).some(Boolean)) { meta.nextKind = "spy"; continue; }
     const candidates = humans.filter(player => {
       if (now-player.createdAt < 24*NPC_HOUR) return false;
       if ((player.state.incomingFlights || []).some(flight=>flight.npc)) return false;
-      if (now-asWholeNumber(player.state[spy ? "npcLastSpyAt" : "npcLastRaidAt"]) < (spy ? NPC_HOUR : 24*NPC_HOUR)) return false;
-      const target = primaryPlanet(player);
+      const last = asWholeNumber(player.state[spy ? "npcLastSpyAt" : "npcLastRaidAt"]);
+      const cooldown = spy ? 24*NPC_HOUR : npcWait(last,36,72,player.id + ":raid");
+      if (last && now-last < cooldown) return false;
       if (galaxyDistance(galaxyPosition(npc),galaxyPosition(player)) > 60) return false;
       if (spy) return true;
       const report = knownSpyReport(npc.state,signalId(player));
-      return report && now-report.createdAt < 6*NPC_HOUR && RESOURCE_KEYS.reduce((sum,key)=>sum+asWholeNumber(report.resources?.[key]),0) >= 1000;
-    }).sort((a,b)=>asWholeNumber(a.state[spy ? "npcLastSpyAt" : "npcLastRaidAt"])-asWholeNumber(b.state[spy ? "npcLastSpyAt" : "npcLastRaidAt"]) || a.id.localeCompare(b.id));
+      return report && RESOURCE_KEYS.reduce((sum,key)=>sum+asWholeNumber(report.resources?.[key]),0) >= 1000
+        && npcCanWin(npc,player,raidFleet,now);
+    }).sort((a,b)=>stableHash(npc.id + a.id + Math.floor(now/NPC_HOUR)) - stableHash(npc.id + b.id + Math.floor(now/NPC_HOUR)));
     const target = candidates[0];
-    if (!target) { if (!spy) meta.nextKind = "spy"; continue; }
-    const tier = npcConfig(npc).tier;
-    // Small, fixed raiding parties: the NPC never scales its fleet to overwhelm a target.
-    const raidFleet = tier === 2 ? {interceptor:3,cargoDrone:2} : {interceptor:5,frigate:1,smallTransport:0,cargoDrone:3};
-    const fleet = spy ? {probes:2} : Object.fromEntries(Object.entries(raidFleet).map(([key,n])=>[key,Math.min(n,asWholeNumber(npc.state.ships[key]))]));
-    if (spy ? asWholeNumber(npc.state.ships.spyProbe)<2 : !Object.values(fleet).some(Boolean)) continue;
+    if (!target) { meta.nextKind = "spy"; continue; }
+    const fleet = spy ? {probes} : raidFleet;
+    const fuelFleet = spy ? {spyProbe:probes} : fleet;
+    const distance = galaxyDistance(galaxyPosition(npc),galaxyPosition(target));
+    const fuel = flightFuel(fuelFleet,distance,npc.state.career?.path || null,spy ? "spy" : "raid");
+    if (asWholeNumber(primaryPlanet(npc).resources?.tritium) < fuel) { meta.nextKind = "spy"; continue; }
     const flight = launchPvpAction(npc,target,primaryPlanet(target).id,fleet,spy,now);
     target.state[spy ? "npcLastSpyAt" : "npcLastRaidAt"] = now;
     meta.nextKind = spy ? "raid" : "spy";
-    meta.nextActionAt = flight.returnAt + (spy ? 5*60_000 : 24*NPC_HOUR);
+    meta.nextActionAt = flight.returnAt + (spy ? 5*60_000 : npcWait(now,48,96,npc.id + ":rest"));
     changed.add(target);
   }
   return changed;
@@ -1029,6 +1061,39 @@ async function sweepFlights() {
     }
   });
 }
+async function deliverFeedbackToInbox(row) {
+  return mutate(async () => {
+    const key = accountKey(TEST_ACCOUNT_USERNAME);
+    const apply = account => {
+      if (!account || npcConfig(account)) throw new Error("Feedback-Empfänger noch nicht verfügbar.");
+      const id = "feedback-" + row.id;
+      if ((account.state.messages || []).some(message=>message.id === id)) return false;
+      const subject = "Spielerfeedback · " + row.commander;
+      addPlayerMessage(account.state, {
+        id, threadId: id, at: Number(row.createdAt), direction: "inbound",
+        sender: row.commander, recipient: account.username, subject,
+        body: row.body, admin: true, read: false
+      });
+      addNotification(account.state, "message", "Neues Spielerfeedback", row.commander + " hat einen Vorschlag eingereicht.", "high");
+      addStateLog(account.state, "message", "Spielerfeedback von " + row.commander);
+      return true;
+    };
+    if (pool) {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const result = await client.query("SELECT * FROM accounts WHERE account_key = $1 FOR UPDATE", [key]);
+        const account = result.rows[0] ? accountFromRow(result.rows[0]) : null;
+        if (apply(account)) await client.query("UPDATE accounts SET state = $2::jsonb WHERE account_key = $1", [key, JSON.stringify(account.state)]);
+        await client.query("COMMIT");
+      } catch (error) { await client.query("ROLLBACK"); throw error; }
+      finally { client.release(); }
+    } else {
+      const database = await loadLocalDatabase();
+      if (apply(database.accounts[key])) await saveLocalDatabase(database);
+    }
+  });
+}
 async function sendPlayerMessage(senderKey, recipientName, rawSubject, rawBody) {
   const recipientKey = accountKey(recipientName);
   const subject = cleanMessageText(rawSubject, 72);
@@ -1334,7 +1399,7 @@ const server = createServer(async (request, response) => {
       const state = saveableState(body.state, current.account.username);
       if (!state) return json(response, 400, { error: "Ungültiger Spielstand" });
       await mutate(() => updateAccountState(current.key, state));
-      return json(response, 200, { ok: true, revision: state.revision, savedAt: Date.now() });
+      return json(response, 200, { ok: true, revision: state.revision, savedAt: Date.now(), ...(hasTestGrantAccess(current.account) ? { messages: state.messages, notifications: state.notifications } : {}) });
     }
     if (request.method === "GET" && url.pathname === "/api/players") {
       const current = await authenticatedAccount(request);
