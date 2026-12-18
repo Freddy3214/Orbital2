@@ -288,6 +288,9 @@ let messageRecipient = "";
 let messageSubject = "";
 let messageBody = "";
 let canGrantTestResources = false;
+let feedbackDraft = "";
+let feedbackInbox = [];
+let feedbackInboxLoaded = false;
 
 const PLANET_TYPES = {
   temperate: { name: "Gemäßigte Welt", terrain: "Grünland, Meere und Gebirgsketten (+5 % alle Erträge)", position: "0% 0%", accent: "cyan", bonus: { metal: 1.05, crystal: 1.05, tritium: 1.05, solar: 1.05 } },
@@ -1197,9 +1200,10 @@ function upgradePathMarkup() {
 function planetRegistryMarkup() {
   return `<div class="planet-registry">${state.planets.map((planet) => { const usage = fieldUsage(planet); const active = planet.id === activePlanet().id; return `<article class="planet-mini-card ${active ? "active" : ""}">${planetArtMarkup(planet, "planet-mini-art")}<div><span class="badge">${escapeHtml(planet.classification)}</span><h3>${escapeHtml(planet.name)}</h3><p>${escapeHtml(planet.coordinates)}</p><strong>${formatNumber(usage)} / ${formatNumber(planet.fields)} Baufelder</strong><div class="planet-card-actions"><button type="button" class="secondary-button" data-planet-id="${escapeHtml(planet.id)}">${active ? "Aktive Welt" : "Auswählen"}</button><button type="button" class="secondary-button" data-rename-planet="${escapeHtml(planet.id)}">Umbenennen</button></div></div></article>`; }).join("")}</div>`;
 }
+function onlineMark(entry) { return entry.online === true ? ' <span class="online-indicator" title="Online">(o)</span>' : ""; }
 function rankingMarkup() {
   if (!leaderboard.length) return `<div class="empty-state">Noch keine weiteren Signaturen im Sektor.</div>`;
-  return `<div class="ranking">${leaderboard.map((entry, index) => `<div class="ranking-row"><span>${index + 1}</span><strong>${escapeHtml(entry.commander)}</strong><em>${formatNumber(entry.score)} Pkt.</em></div>`).join("")}</div>`;
+  return `<div class="ranking">${leaderboard.map((entry, index) => `<div class="ranking-row"><span>${index + 1}</span><strong>${escapeHtml(entry.commander)}${onlineMark(entry)}</strong><em>${formatNumber(entry.score)} Pkt.</em></div>`).join("")}</div>`;
 }
 function strategyTip() {
   const e = energyStats();
@@ -1321,8 +1325,48 @@ async function colonizeTarget(targetId) {
 function tablePanel(title, headings, rows) {
   return `<section class="view-heading"><h1>${title}</h1></section><section class="contact-console"><table><thead><tr>${headings.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></section>`;
 }
+function feedbackView() {
+  const inbox = canGrantTestResources ? `<section class="feedback-inbox"><h2>Eingereichtes Feedback</h2>
+    <p class="view-note">Die letzten 100 Vorschläge. Der Versandstatus wird hier ebenfalls angezeigt.</p>
+    ${!feedbackInboxLoaded ? '<p>Feedback wird geladen …</p>' : feedbackInbox.length ? feedbackInbox.map(row => `<article class="feedback-entry"><strong>${escapeHtml(row.commander)}</strong>
+      <small>${new Date(Number(row.createdAt)).toLocaleString()} · ${row.deliveredAt ? "Per Mail versendet" : "Mailversand ausstehend"}</small>
+      <p>${escapeHtml(row.body)}</p></article>`).join("") : '<p>Noch kein Feedback eingegangen.</p>'}
+    </section>` : "";
+  return `<section class="view-heading"><h1>Feedback</h1><p>Was können wir an Orbital Foundry verbessern?</p></section>
+    ${IS_DEMO ? '<p class="view-note">Zum Einreichen bitte anmelden.</p>' : `<form id="feedback-form" class="feedback-form">
+      <label for="feedback-body">Dein Verbesserungsvorschlag</label>
+      <textarea id="feedback-body" name="body" minlength="10" maxlength="1200" required placeholder="Beschreibe deine Idee …">${escapeHtml(feedbackDraft)}</textarea>
+      <button type="submit" class="primary-button">Feedback senden</button>
+    </form>`}${inbox}`;
+}
+async function fetchFeedbackInbox() {
+  if (!canGrantTestResources || IS_DEMO) return;
+  try {
+    const response = await fetch("/api/feedback");
+    if (!response.ok) return;
+    feedbackInbox = await response.json();
+    feedbackInboxLoaded = true;
+    if (activeView === "feedback") render({ live: true });
+  } catch { /* The form remains available if the inbox cannot be loaded. */ }
+}
+async function submitFeedback(form) {
+  const body = String(new FormData(form).get("body") || "").trim();
+  if (body.length < 10 || body.length > 1200) { toast("Bitte 10 bis 1200 Zeichen eingeben.", true); return; }
+  const button = form.querySelector("button");
+  button.disabled = true;
+  try {
+    const response = await fetch("/api/feedback", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ body }) });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Feedback konnte nicht gesendet werden.");
+    feedbackDraft = "";
+    form.reset();
+    toast("Danke! Dein Feedback wurde eingereicht.");
+    if (canGrantTestResources) fetchFeedbackInbox();
+  } catch (error) { toast(error.message || "Feedback konnte nicht gesendet werden.", true); }
+  finally { button.disabled = false; }
+}
 function rankingView() {
-  return tablePanel("Rangliste · alle Kommandanten", ["Rang", "Kommandant", "Punktzahl", "Planeten"], leaderboard.map((p, i) => `<tr class="${p.commander === state.commander ? "selected" : ""}"><td>${i + 1}</td><td>${escapeHtml(p.commander)}</td><td>${formatNumber(p.score)}</td><td>${p.planets}</td></tr>`)) + `<p class="view-note">Punkte: 12 × Stufe² je Gebäude/Forschung + 4 je Schiff. Aktuell ${leaderboard.length} Spieler.</p>`;
+  return tablePanel("Rangliste · alle Kommandanten", ["Rang", "Kommandant", "Punktzahl", "Planeten"], leaderboard.map((p, i) => `<tr class="${p.commander === state.commander ? "selected" : ""}"><td>${i + 1}</td><td>${escapeHtml(p.commander)}${onlineMark(p)}</td><td>${formatNumber(p.score)}</td><td>${p.planets}</td></tr>`)) + `<p class="view-note">Punkte: 12 × Stufe² je Gebäude/Forschung + 4 je Schiff. Aktuell ${leaderboard.length} Spieler.</p>`;
 }
 function storageForecast(amount, capacity, hourlyRate) {
   if (amount >= capacity) return { label: "Voll · Produktion pausiert", warning: true };
@@ -1824,7 +1868,7 @@ function render({ live = false } = {}) {
   $(".planet-card .eyebrow").textContent = activePlanet().homeworld ? "HEIMATWELT" : "KOLONIE";
   $(".planet-card span:not(.eyebrow)").textContent = activePlanet().coordinates;
   $$("#nav button").forEach((button) => button.classList.toggle("active", button.dataset.view === activeView));
-  const views = { overview: overviewView, buildings: buildingsView, research: researchView, career: careerView, shipyard: shipyardView, defense: defenseView, galaxy: galaxyView, events: eventsView, messages: messagesView, players: playersView, log: logView, economy: economyView, fleets: fleetsView, simulator: simulatorView, ranking: rankingView, statistics: statisticsView, techtree: techtreeView, help: helpView };
+  const views = { overview: overviewView, buildings: buildingsView, research: researchView, career: careerView, shipyard: shipyardView, defense: defenseView, galaxy: galaxyView, events: eventsView, messages: messagesView, feedback: feedbackView, players: playersView, log: logView, economy: economyView, fleets: fleetsView, simulator: simulatorView, ranking: rankingView, statistics: statisticsView, techtree: techtreeView, help: helpView };
   const dailyExpanded = Boolean(content.querySelector(".daily-progress")?.open);
   const nextContent = (state.buildBoostUntil > Date.now() ? `<div class="boost-banner">⚡ Bauboost aktiv · ${formatDuration(state.buildBoostUntil - Date.now())} · 20× Tempo für Gebäude, Forschung und Schiffe</div>` : "") + views[activeView]();
   if (live) patchLiveContent(content, nextContent);
@@ -2027,8 +2071,10 @@ $("#nav").addEventListener("click", (event) => {
   if (["overview", "ranking"].includes(activeView)) fetchLeaderboard();
   if (activeView === "galaxy") fetchGalaxy({ force: true });
   if (activeView === "events") fetchEvents({ force: true });
+  if (activeView === "feedback") fetchFeedbackInbox();
 });
 content.addEventListener("input", event => {
+  if (event.target.id === "feedback-body") feedbackDraft = event.target.value;
   if (event.target.closest("#message-compose")) {
     if (event.target.name === "recipient") messageRecipient = event.target.value;
     if (event.target.name === "subject") messageSubject = event.target.value;
@@ -2073,6 +2119,7 @@ content.addEventListener("change", event => {
 });
 content.addEventListener("submit", event => {
   if (IS_DEMO) { event.preventDefault(); toast("Für diese Aktion brauchst du einen Account."); return; }
+  if (event.target.id === "feedback-form") { event.preventDefault(); submitFeedback(event.target); return; }
   if (event.target.id === "mailbox-search-form") { event.preventDefault(); mailboxSearch = mailboxSearchDraft.trim(); mailboxSelection.clear(); render(); }
   if (event.target.id === "message-compose") { event.preventDefault(); sendPlayerMessage(event.target); }
   if (event.target.id === "player-search-form") { event.preventDefault(); const query = String(new FormData(event.target).get("query") || "").trim(); if (query.length < 3) { toast("Bitte mindestens drei Zeichen eingeben.", true); return; } searchPlayers(query); }
@@ -2384,7 +2431,7 @@ setInterval(() => {
     lastAutoSave = Date.now();
     save({ quiet: true });
   }
-  if (activeView === "overview") fetchLeaderboard();
+  if (["overview", "ranking"].includes(activeView)) fetchLeaderboard();
   if (activeView === "galaxy") fetchGalaxy();
   if (activeView === "events" || state.eventFlights?.length) fetchEvents();
 }, 1000);
