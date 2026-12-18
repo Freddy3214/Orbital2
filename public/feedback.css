@@ -1,0 +1,9 @@
+.online-indicator { color: #69d887; font-size: .85em; font-weight: 700; }
+.feedback-form, .feedback-inbox { max-width: 760px; padding: 1.2rem; margin: 1rem 0; border: 1px solid var(--border, #78684c); border-radius: 12px; background: rgba(30, 26, 19, .45); }
+.feedback-form { display: grid; gap: .8rem; }
+.feedback-form label { font-weight: 700; }
+.feedback-form textarea { width: 100%; box-sizing: border-box; min-height: 150px; resize: vertical; padding: .8rem; font: inherit; color: inherit; background: rgba(0,0,0,.2); border: 1px solid #827253; border-radius: 8px; }
+.feedback-form button { justify-self: start; }
+.feedback-entry { border-top: 1px solid #75674e; padding: .8rem 0; }
+.feedback-entry small { display: block; opacity: .8; margin-top: .25rem; }
+.feedback-entry p { white-space: pre-wrap; overflow-wrap: anywhere; }
