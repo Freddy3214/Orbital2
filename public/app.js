@@ -1,4 +1,5 @@
 import { DAILY_GOALS, progression } from "./progression.js?v=20261103";
+import { STARTER_GOALS, WEEKLY_GOALS, engagement, starterStatus, recordEconomy } from "./engagement.js?v=1";
 import { FLEET, DEFENSE, shipCargo, fleetCapacity, flightFuel, SPEED_START_AT, WORLD_SPEED, worldSpeedAt } from "./units.js?v=20261103-cargo-fuel-1";
 import { simulateBattle } from "./combat.js?v=20261103-cargo-fuel-1";
 import { initLanguage, translateText, translateDOM, setProtectedTexts, locale } from "./i18n.js?v=20261124-entry";
@@ -244,6 +245,7 @@ let isSaving = false;
 let authMode = "register";
 let lastAnimatedView = "";
 let productionReceipt = null;
+let offlineCompletions = null;
 let liveCompletions = 0;
 let gameIsOpen = false;
 let galaxyIntel = [];
@@ -571,12 +573,14 @@ function shipTime(ship, planet = activePlanet(), at = Date.now()) {
 
 function addProduction(hours, planet = activePlanet(), at = Date.now()) {
   if (hours <= 0) return;
-  const rate = production(planet, at), resources = planetResources(planet);
+  const rate = production(planet, at), resources = planetResources(planet), produced = {};
   for (const resource of Object.keys(RESOURCE_LABELS)) {
     const current = resources[resource];
     resources[resource] = Math.max(current, Math.min(storageCap(resource, planetBuildings(planet)[`${resource}Storage`]), current + rate[resource] * hours));
-    if (productionReceipt) productionReceipt[resource] += resources[resource] - current;
+    produced[resource] = resources[resource] - current;
+    if (productionReceipt) productionReceipt[resource] += produced[resource];
   }
+  recordEconomy(state,"produced",produced,at+hours*3600000,hours*3600000);
 }
 function grantResources(reward) {
   for (const resource of Object.keys(RESOURCE_LABELS)) {
@@ -609,6 +613,7 @@ function resolveQueues(at) {
       planetBuildings(planet)[activeBuilding.key] = activeBuilding.targetLevel;
       buildingQueue(planet).shift();
       if (gameIsOpen) liveCompletions++;
+      if (offlineCompletions) offlineCompletions.count++;
       planet.usedFields = calculatedPlanetFields(planet);
       addLog("system", `${BUILDINGS[activeBuilding.key].name} auf ${planet.name} Stufe ${activeBuilding.targetLevel} abgeschlossen.`);
       activateNextBuilding(at, planet);
@@ -622,6 +627,7 @@ function resolveQueues(at) {
       addLog("system", `${queue.amount}× ${SHIPS[queue.key].name} aus der Orbitalwerft auf ${planet.name} übernommen.`);
       planet.shipQueue = null;
       if (gameIsOpen) liveCompletions++;
+      if (offlineCompletions) offlineCompletions.count++;
     }
   }
   const research = state.queues.research;
@@ -630,6 +636,7 @@ function resolveQueues(at) {
     addLog("system", `${RESEARCH[research.key].name} auf Stufe ${research.targetLevel} erforscht.`);
     state.queues.research = null;
     if (gameIsOpen) liveCompletions++;
+      if (offlineCompletions) offlineCompletions.count++;
   }
   activateNextOrders(at);
 }
@@ -954,8 +961,9 @@ function openGame(payload) {
   ensureStateShape();
   const awaySince = Math.min(...state.planets.map(p => Number(planetResources(p).lastUpdate) || Date.now()));
   productionReceipt = { metal: 0, crystal: 0, tritium: 0 };
+  offlineCompletions = {count:0};
   synchronize();
-  const receipt = productionReceipt; productionReceipt = null;
+  const receipt = productionReceipt, completedOffline = offlineCompletions.count; productionReceipt = null; offlineCompletions = null;
   gameIsOpen = true;
   $("#commander-name").textContent = state.commander;
   restoreTheme();
@@ -971,7 +979,7 @@ function openGame(payload) {
   if (!IS_DEMO && Date.now() - awaySince >= 300000) {
     const dialog = document.createElement("dialog");
     dialog.className = "offline-receipt";
-    dialog.innerHTML = `<h2>Willkommen zurück, ${escapeHtml(state.commander)}.</h2><p>Deine Kolonien haben während deiner Abwesenheit produziert:</p><div class="receipt-resources">${Object.keys(RESOURCE_LABELS).map(key => `<div>${resourceIconMarkup(key,"resource-icon--inline")}<strong>+${formatNumber(receipt[key])}</strong><span>${RESOURCE_LABELS[key]}</span></div>`).join("")}</div><p>Über alle Planeten, nach Lagergrenzen. Transporte und Beute sind hier nicht enthalten.</p><form method="dialog"><button class="primary-button" autofocus>Zur Kommandobrücke →</button></form>`;
+    dialog.innerHTML = `<h2>Willkommen zurück, ${escapeHtml(state.commander)}.</h2><p>Deine Kolonien haben während deiner Abwesenheit produziert:</p><div class="receipt-resources">${Object.keys(RESOURCE_LABELS).map(key => `<div>${resourceIconMarkup(key,"resource-icon--inline")}<strong>+${formatNumber(receipt[key])}</strong><span>${RESOURCE_LABELS[key]}</span></div>`).join("")}</div><p>Über alle Planeten, nach Lagergrenzen. Transporte und Beute sind hier nicht enthalten.</p><p>${completedOffline} Bau-, Forschungs- oder Werftaufträge während deiner Abwesenheit abgeschlossen.</p><form method="dialog"><button class="primary-button" autofocus>Zur Kommandobrücke →</button></form>`;
     document.body.append(dialog); dialog.addEventListener("close",()=>dialog.remove(),{once:true}); dialog.showModal();
   }
 }
@@ -1171,6 +1179,7 @@ function overviewView() {
     <section class="view-heading"><div><span class="eyebrow">KOMMANDOÜBERSICHT</span><h1>Guten Flug, ${escapeHtml(state.commander)}.</h1>${unreadCount ? `<button class="dashboard-unread" data-open-messages>✉ ${unreadCount} ungelesene ${unreadCount === 1 ? "Nachricht" : "Nachrichten"} · Postfach öffnen →</button>` : ""}<p>${escapeHtml(planet.name)} produziert weiter, auch wenn du nicht im Kontrollraum bist. Flotten, Baureihen und Meldungen bleiben hier im Blick.</p></div><span class="sector-label">${escapeHtml(planet.coordinates)} · LIVE</span></section>
     ${state.planets.length === 1 && (state.buildBoostUntil > Date.now() || upgradeSteps().some(step => !step.done)) ? starterFlightpathMarkup() : ""}
     ${dailyProgressMarkup()}
+    <div class="community-line"><strong>Start- und Wochenziele</strong><button class="secondary-button" data-view-jump="goals">Missionen öffnen →</button></div>
     <section class="event-teaser"><div><span class="eyebrow">NEU · GALAXIE-EREIGNISSE</span><strong>Kometen bergen. Singularitäten riskieren. Den Xeno-Leviathan gemeinsam besiegen.</strong><small>Orbit 16 · echte Flottenflüge · Beute nach Schaden</small></div><button class="secondary-button" data-view-jump="events">Ereignisse ansehen →</button></section>
     <div class="tip" style="margin-bottom:15px"><b>${worldSpeedAt() === WORLD_SPEED ? "Schnelle Galaxie · ×10" : "Schnelle Galaxie startet bald"}</b><span>${worldSpeedAt() === WORLD_SPEED ? "Neue Bau-, Forschungs- und Werftaufträge sowie die Rohstoffförderung laufen zehnmal schneller. PvP-Angriffe brauchen mindestens drei Minuten Anflugzeit." : `Die zehnfache Geschwindigkeit für neue Aufträge und Rohstoffförderung startet um ${new Date(SPEED_START_AT).toLocaleTimeString(locale(), {hour:"2-digit",minute:"2-digit",timeZone:"Europe/Berlin"})} Uhr. Laufende Aufträge behalten ihre Zeiten.`}</span></div>
     <div class="grid overview-grid command-overview">
@@ -1335,6 +1344,148 @@ async function colonizeTarget(targetId) {
 function tablePanel(title, headings, rows) {
   return `<section class="view-heading"><h1>${title}</h1></section><section class="contact-console"><table><thead><tr>${headings.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></section>`;
 }
+
+  let communityData = null, communityFetched = 0, communityLoading = false;
+  let communityDraft = {}, selectedProfile = "", chartRange = 24, chartResource = "metal";
+  const communityViews = ["alliance","market","profile","goals"];
+  const mobileSection = $("#mobile-section");
+  if (mobileSection) {
+    mobileSection.innerHTML = $$("#nav button[data-view]").map(b=>`<option value="${escapeHtml(b.dataset.view)}">${escapeHtml(b.textContent.trim())}</option>`).join("");
+    mobileSection.addEventListener("change",()=>$("#nav button[data-view='" + mobileSection.value + "']")?.click());
+  }
+  const labelsRole = {owner:"Leitung",officer:"Offizier",member:"Mitglied"};
+  const resourceOptions = selected => Object.entries(RESOURCE_LABELS).map(([k,v])=>`<option value="${k}" ${selected===k?"selected":""}>${v}</option>`).join("");
+  const planetOptions = selected => state.planets.map(p=>`<option value="${escapeHtml(p.id)}" ${selected===p.id?"selected":""}>${escapeHtml(p.name)}</option>`).join("");
+  async function fetchCommunity(force=false) {
+    if (IS_DEMO || communityLoading || (!force && Date.now()-communityFetched<15000)) return;
+    communityLoading=true;
+    try {
+      const r=await fetch("/api/community");
+      if (!r.ok) return;
+      communityData=await r.json(); communityFetched=Date.now();
+      if (communityViews.includes(activeView)) render({live:true});
+    } catch { /* Retry on the next visit. */ }
+    finally { communityLoading=false; }
+  }
+  async function doCommunity(action, values={}) {
+    if (IS_DEMO || actionBusy || isSaving) return;
+    actionBusy=true;
+    try {
+      if (!await save({quiet:true})) throw new Error("Bitte zuerst synchronisieren.");
+      const r=await fetch("/api/community",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,...values})});
+      const data=await r.json();
+      if (!r.ok) throw new Error(data.error||"Aktion fehlgeschlagen.");
+      state=data.state; ensureStateShape(); communityData=data.community; communityFetched=Date.now();
+      if (action==="alliance-chat") communityDraft.chat="";
+      if (action==="alliance-create") communityDraft.name="";
+      toast(action==="goal-claim"?"Ziel abgeholt.":"Gespeichert.");
+    } catch (e) { toast(e.message,true); }
+    finally { actionBusy=false; render(); }
+  }
+  const communityHeading = (title,desc) => `<section class="view-heading"><div><span class="eyebrow">KOMMANDO-NETZ</span><h1>${title}</h1><p>${desc}</p></div></section>`;
+  const unavailable = () => `<div class="empty-state">${IS_DEMO?"Für diesen Bereich bitte anmelden.":"Daten werden geladen …"}</div>`;
+  function allianceView() {
+    const heading=communityHeading("Allianzen","Gemeinsam organisieren, chatten und in der Allianzrangliste aufsteigen.");
+    if (!communityData) return heading+unavailable();
+    const own=communityData.alliances.find(a=>a.id===communityData.ownAllianceId);
+    const me=own?.members.find(m=>m.name===state.commander);
+    return heading + (own ? `<section class="panel panel-inner community-panel"><h2>${escapeHtml(own.name)}</h2>
+      <p>${own.members.length}/20 Mitglieder · ${formatNumber(own.score)} Punkte</p>
+      ${own.members.map(m=>`<div class="community-line"><strong>${escapeHtml(m.name)}</strong><span>${labelsRole[m.role]||""}</span>${me?.role==="owner"&&m.name!==state.commander?`<button class="secondary-button" data-community-action="alliance-role" data-id="${escapeHtml(m.id)}">${m.role==="officer"?"Herabstufen":"Zum Offizier"}</button>`:""}</div>`).join("")}
+      <button class="secondary-button" data-community-action="alliance-leave">Allianz verlassen</button></section>
+      <section class="panel panel-inner community-panel"><h2>Allianzchat</h2><div class="community-chat">${communityData.chat.length?communityData.chat.map(m=>`<p><strong>${escapeHtml(m.sender)}</strong> <small>${formatDateTime(m.at)}</small><br>${escapeHtml(m.body)}</p>`).join(""):"Noch keine Nachrichten."}</div>
+      <form data-community-form="alliance-chat"><input name="chat" maxlength="400" required value="${escapeHtml(communityDraft.chat||"")}" placeholder="Nachricht an die Allianz"><button class="primary-button">Senden</button></form></section>`
+      : `<section class="panel panel-inner community-panel"><h2>Allianz gründen</h2><form data-community-form="alliance-create"><input name="name" minlength="3" maxlength="30" required value="${escapeHtml(communityDraft.name||"")}" placeholder="Allianzname"><button class="primary-button">Gründen</button></form></section>`)
+      + `<section class="panel panel-inner community-panel"><h2>Allianzrangliste</h2>${communityData.alliances.length?communityData.alliances.map((a,i)=>`<div class="community-line"><strong>${i+1}. ${escapeHtml(a.name)}</strong><span>${a.members.length} Mitglieder · ${formatNumber(a.score)} Pkt.</span>${!own&&a.members.length<20?`<button class="secondary-button" data-community-action="alliance-join" data-id="${escapeHtml(a.id)}">Beitreten</button>`:""}</div>`).join(""):"Noch keine Allianzen."}</section>`;
+  }
+  function marketView() {
+    const heading=communityHeading("Handelsplatz","Tausche Ressourcen direkt mit anderen Kommandanten. Angebotsware wird bis zum Abschluss reserviert.");
+    if (!communityData) return heading+unavailable();
+    const d=communityDraft.market||{};
+    return heading+`<section class="panel panel-inner community-panel"><h2>Angebot erstellen</h2>
+      <form data-community-form="trade-create" class="community-form-grid">
+      <label>Planet<select name="planetId">${planetOptions(d.planetId||state.activePlanetId)}</select></label>
+      <label>Du gibst<select name="give">${resourceOptions(d.give||"metal")}</select></label>
+      <label>Menge<input name="quantity" type="number" min="1" max="1000000000" required value="${escapeHtml(d.quantity||"")}"></label>
+      <label>Du erhältst<select name="ask">${resourceOptions(d.ask||"crystal")}</select></label>
+      <label>Preis<input name="price" type="number" min="1" max="1000000000" required value="${escapeHtml(d.price||"")}"></label>
+      <button class="primary-button">Angebot einstellen</button></form></section>
+      <section class="panel panel-inner community-panel"><h2>Offene Angebote</h2>
+      <label>Empfangsplanet <select id="market-planet">${planetOptions(communityDraft.receivePlanet||state.activePlanetId)}</select></label>
+      ${communityData.offers.length?communityData.offers.map(o=>`<div class="community-line"><strong>${formatNumber(o.quantity)} ${RESOURCE_LABELS[o.give]} ↔ ${formatNumber(o.price)} ${RESOURCE_LABELS[o.ask]}</strong><span>${escapeHtml(o.sellerName)}</span><button class="secondary-button" data-community-action="${o.own?"trade-cancel":"trade-accept"}" data-id="${escapeHtml(o.id)}">${o.own?"Stornieren":"Annehmen"}</button></div>`).join(""):"Keine offenen Angebote."}</section>`;
+  }
+  function goalsView() {
+    const e=engagement(state), status=starterStatus(state);
+    return communityHeading("Missionen","Geführte Startziele und freiwillige Wochenziele.")+
+      `<section class="panel panel-inner community-panel"><h2>Erste Schritte</h2>${STARTER_GOALS.map(g=>`<div class="community-line"><strong>${status[g.id]?"✓ ":""}${g.label}</strong><button class="secondary-button" data-view-jump="${g.view}">Öffnen</button><button class="primary-button" data-community-action="goal-claim" data-id="starter:${g.id}" ${!status[g.id]||e.starterClaimed.includes(g.id)?"disabled":""}>${e.starterClaimed.includes(g.id)?"Abgeholt":"Belohnung abholen"}</button></div>`).join("")}<small>Je Ziel 1.000 Metall, 500 Kristall und 250 Tritium bis zum Lagerlimit.</small></section>
+      <section class="panel panel-inner community-panel"><h2>Wochenziele · ${e.week}</h2><p>Neue Ziele jeden Montag um 00:00 UTC. Alle Ziele schalten das Profilabzeichen Wochenpilot frei.</p>
+      ${WEEKLY_GOALS.map(g=>`<div class="community-line"><strong>${g.label}</strong><span>${Math.min(g.target,e.counts[g.id]||0)} / ${g.target}</span><button class="secondary-button" data-community-action="goal-claim" data-id="${g.id}" ${e.claimed.includes(g.id)||(e.counts[g.id]||0)<g.target?"disabled":""}>${e.claimed.includes(g.id)?"Abgeholt":"Ziel abschließen"}</button></div>`).join("")}</section>`;
+  }
+  function imperiumView() {
+    return communityHeading("Imperiumsübersicht","Alle Kolonien, Produktionsraten und Warteschlangen auf einen Blick.")+
+      tablePanel("Planeten",["Welt","Metall / h","Kristall / h","Tritium / h","Gebäudestufen","Bau / Werft"],state.planets.map(p=>{
+        const rate=production(p), b=planetBuildings(p);
+        return `<tr><td><button class="secondary-button" data-planet-id="${escapeHtml(p.id)}">${escapeHtml(p.name)}</button></td>${["metal","crystal","tritium"].map(k=>`<td>${formatNumber(rate[k])}</td>`).join("")}<td>${formatNumber(Object.values(b).reduce((s,n)=>s+Number(n||0),0))}</td><td>${p.buildingQueue?.length||0} / ${Number(Boolean(p.shipQueue))+(p.shipWaiting?.length||0)}</td></tr>`;
+      }))+`<p class="view-note">Gesamtflotte im Einsatzbestand · ${formatNumber(Object.values(state.ships).reduce((s,n)=>s+Number(n||0),0))} Schiffe. Forschung · ${(state.queues.research?1:0)+(state.queues.researchWaiting?.length||0)} Aufträge.</p>`;
+  }
+  function profileView() {
+    const heading=communityHeading("Kommandantenprofile","Punktentwicklung, Rang und freigeschaltete Erfolge.");
+    if (!communityData) return heading+unavailable();
+    const p=communityData.profiles.find(p=>p.name===selectedProfile)||communityData.profiles.find(p=>p.name===state.commander);
+    if (!p) return heading+unavailable();
+    const rank=communityData.profiles.indexOf(p)+1, max=Math.max(1,...p.history.map(h=>h.score));
+    return heading+`<section class="panel panel-inner community-panel"><label>Kommandant <select id="profile-select">${communityData.profiles.map(x=>`<option ${x.name===p.name?"selected":""} value="${escapeHtml(x.name)}">${escapeHtml(x.name)}</option>`).join("")}</select></label>
+      <h2>${escapeHtml(p.name)}</h2><p>Rang ${rank} · ${formatNumber(p.score)} Punkte · ${p.planets} Welten · ${escapeHtml(p.alliance||"Ohne Allianz")}</p>
+      <h3>Erfolge</h3><div class="community-badges">${p.badges.length?p.badges.map(b=>`<span>${escapeHtml(b)}</span>`).join(""):"Noch keine Erfolge."}</div>
+      <h3>Punkteverlauf</h3><div class="community-bars">${p.history.map(h=>`<div title="${escapeHtml(h.day)} · ${formatNumber(h.score)} Punkte" style="height:${Math.max(3,100*h.score/max)}%"></div>`).join("")}</div><small>Bis zu 30 tägliche Messpunkte.</small><h3>Rangverlauf</h3>${p.history.filter(h=>h.rank).slice(-7).map(h=>`<div class="community-line"><span>${escapeHtml(h.day)}</span><strong>Rang ${formatNumber(h.rank)}</strong></div>`).join("") || "<p>Noch keine Rangmessung vorhanden.</p>"}</section>`;
+  }
+  function economyHistoryMarkup() {
+    const now=Date.now(), hour=3600000, end=Math.floor(now/hour)*hour;
+    const history=new Map((state.economyHistory||[]).map(b=>[b.at,b]));
+    const points=Array.from({length:chartRange},(_,i)=>history.get(end-(chartRange-1-i)*hour)||{});
+    const produced=points.map(b=>Number(b.produced?.[chartResource])||0), spent=points.map(b=>Number(b.spent?.[chartResource])||0);
+    const max=Math.max(1,...produced,...spent);
+    const line=values=>values.map((v,i)=>`${i*100/(values.length-1)},${95-90*v/max}`).join(" ");
+    return `<section class="panel panel-inner community-panel"><h2>Wirtschaftsverlauf</h2><div class="community-line">
+      <label>Zeitraum <select id="chart-range"><option value="24" ${chartRange===24?"selected":""}>24 Stunden</option><option value="168" ${chartRange===168?"selected":""}>7 Tage</option></select></label>
+      <label>Rohstoff <select id="chart-resource">${resourceOptions(chartResource)}</select></label></div>
+      <svg class="economy-chart" viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Produktion und Auftragskosten pro Stunde"><polyline points="${line(produced)}" stroke="#63d5b1"/><polyline points="${line(spent)}" stroke="#e8aa68"/></svg>
+      <p>🟢 Produktion ${formatNumber(produced.reduce((a,b)=>a+b,0))} · 🟠 Auftragskosten ${formatNumber(spent.reduce((a,b)=>a+b,0))}</p><small>Stündliche Werte ab Aktivierung der Aufzeichnung. Transporte und Handelsumsätze sind ausgenommen.</small></section>`;
+  }
+  function economyWithHistoryView() { return economyView()+economyHistoryMarkup(); }
+  function handleCommunityClick(event) {
+    const b=event.target.closest("[data-community-action]");
+    if (!b) return false;
+    const values={id:b.dataset.id};
+    if (b.dataset.communityAction==="trade-accept") values.planetId=$("#market-planet")?.value;
+    doCommunity(b.dataset.communityAction,values);
+    return true;
+  }
+  function handleCommunitySubmit(event) {
+    const form=event.target.closest("[data-community-form]");
+    if (!form) return false;
+    event.preventDefault();
+    const action=form.dataset.communityForm, data=Object.fromEntries(new FormData(form));
+    if (action==="alliance-chat") data.body=data.chat;
+    doCommunity(action,data);
+    return true;
+  }
+  function handleCommunityInput(event) {
+    const form=event.target.closest("[data-community-form]");
+    if (form) {
+      const data=Object.fromEntries(new FormData(form));
+      if (form.dataset.communityForm==="trade-create") communityDraft.market=data;
+      else Object.assign(communityDraft,data);
+    }
+    if (event.target.id==="market-planet") communityDraft.receivePlanet=event.target.value;
+  }
+  function handleCommunityChange(event) {
+    handleCommunityInput(event);
+    if (event.target.id==="profile-select") { selectedProfile=event.target.value; render(); }
+    if (event.target.id==="chart-range") { chartRange=Number(event.target.value); render(); }
+    if (event.target.id==="chart-resource") { chartResource=event.target.value; render(); }
+  }
+
 function feedbackView() {
   return `<section class="view-heading"><h1>Feedback</h1><p>Was können wir an Orbital Foundry verbessern?</p></section>
     ${IS_DEMO ? '<p class="view-note">Zum Einreichen bitte anmelden.</p>' : `<form id="feedback-form" class="feedback-form">
@@ -1600,7 +1751,7 @@ function galaxyInspector() {
   if (target.free) { const atLimit = state.planets.length >= 8; return `<aside class="galaxy-inspector">${summary}${debrisPanel}<section class="orbit-action"><span class="eyebrow">POSITION ${target.position} · FREIE WELT</span><h3>${escapeHtml(target.name)}</h3><p>Größe und Beschaffenheit werden erst bei der Besiedlung bekannt. Ein Kolonieschiff wird verbraucht.</p><button class="primary-button" data-colonize="${escapeHtml(target.targetId)}" ${!state.ships.colonyShip || actionBusy || atLimit ? "disabled" : ""}>${atLimit ? "Planetenlimit 8 erreicht" : state.ships.colonyShip ? "Kolonisieren · 1 Kolonieschiff" : "Kolonieschiff erforderlich"}</button></section></aside>`; }
   const report = currentReport(target.targetId);
   const cooldown = Math.max(0, Math.ceil((15000 - (Date.now() - (state.lastSpyAt || 0))) / 1000));
-  return `<aside class="galaxy-inspector">${summary}${debrisPanel}<section class="orbit-action"><span class="eyebrow">POSITION ${target.position} · BESIEDELT</span><h3>${escapeHtml(target.name)}</h3><p>Kolonie von <strong>${escapeHtml(target.owner || "Unbekannt")}</strong>. Du kannst ohne Aufklärung angreifen; Rohstoffe und Verteidigung bleiben dann unbekannt.</p>${target.npc ? `<div class="npc-intel"><strong>NPC · ${["","Leicht","Mittel","Stark"][target.npcTier] || "Unbekannt"}</strong><p>${target.npcPassive ? "Passiver Stützpunkt: geeignet für erste Raubzüge, startet selbst keine Angriffe." : "Aktive Piraten: schicken Aufklärsonden und kleine Angriffsflotten. Ihre Angriffe werden mindestens 15 Minuten vorher sichtbar."}</p><small>Rohstofflager füllen sich langsam wieder auf. Neue Accounts sind 24 Stunden vor NPC-Einsätzen geschützt.</small></div>` : ""}
+  return `<aside class="galaxy-inspector">${summary}${debrisPanel}<section class="orbit-action"><span class="eyebrow">POSITION ${target.position} · BESIEDELT</span><h3>${escapeHtml(target.name)}</h3><p>Kolonie von <strong>${escapeHtml(target.owner || "Unbekannt")}</strong>. Du kannst ohne Aufklärung angreifen; Rohstoffe und Verteidigung bleiben dann unbekannt.</p>${target.npc ? `<div class="npc-intel"><strong>NPC · ${escapeHtml(target.npcRole || ["","Leicht","Mittel","Stark"][target.npcTier] || "Unbekannt")}</strong><p>${target.npcPassive ? "Passiver Stützpunkt mit eigener Wirtschaftsroutine. Startet keine Angriffe." : "Aktive Piraten: schicken Aufklärsonden und kleine Angriffsflotten. Ihre Angriffe werden mindestens 15 Minuten vorher sichtbar."}</p><small>Rohstofflager füllen sich langsam wieder auf. Neue Accounts sind 24 Stunden vor NPC-Einsätzen geschützt.</small></div>` : ""}
   <div class="intel-actions"><button class="primary-button" data-spy-target="${escapeHtml(target.targetId)}" data-probes="1" ${!state.ships.spyProbe || cooldown || actionBusy ? "disabled" : ""}>${cooldown ? `Sondenkanal · ${cooldown}s` : "Mit 1 Sonde ausspähen"}</button><button class="secondary-button" data-spy-target="${escapeHtml(target.targetId)}" data-probes="5" ${state.ships.spyProbe < 5 || cooldown || actionBusy ? "disabled" : ""}>Tiefenscan · 5 Sonden</button><button class="secondary-button raid-action" data-raid-target="${escapeHtml(target.targetId)}" ${actionBusy || !Object.keys(FLEET).some(key=>state.ships[key]>0) ? "disabled" : ""}>${report ? "Ausgewählte Flotte angreifen lassen" : "Blindangriff starten"}</button></div>${fleetSelector()}
   ${report ? `<div class="report-heading"><span>AUFKLÄRUNGSBERICHT</span><strong>${report.intelligence}/5</strong></div><p>Momentaufnahme vom ${formatDateTime(report.createdAt)}</p><p>Besitzer: ${escapeHtml(report.owner || "noch unbekannt")}<br>Sondenverluste: ${report.lost} / ${report.probes} · Abfangrisiko: ${report.risk}%</p>${report.world ? `<p>${escapeHtml(report.world.classification)} · ${report.world.fields} Baufelder · ${report.world.usedFields || 0} bebaut</p>` : ""}${reportSection("Rohstoffe", report.resources, RESOURCE_LABELS)}${reportSection("Flotte", report.ships, SHIPS)}${reportSection("Infrastruktur", report.buildings, BUILDINGS)}${reportSection("Forschung", report.research, RESEARCH)}${reportSection("Planetare Abwehr", report.defenses, DEFENSE)}${report.activeMissions !== null && report.activeMissions !== undefined ? `<section class="intel-section"><h3>Flottenlage</h3><div class="intel-values"><div><span>Aktive Verbände</span><strong>${formatNumber(report.activeMissions)}</strong></div></div></section>` : ""}` : `<div class="intel-locked">Keine Aufklärung vorhanden. Ein Blindangriff ist möglich, sobald du eine Flotte ausgewählt hast.</div>`}
   </section></aside>`;
@@ -1861,8 +2012,9 @@ function render({ live = false } = {}) {
   $(".planet-card strong").textContent = activePlanet().name;
   $(".planet-card .eyebrow").textContent = activePlanet().homeworld ? "HEIMATWELT" : "KOLONIE";
   $(".planet-card span:not(.eyebrow)").textContent = activePlanet().coordinates;
-  $$("#nav button").forEach((button) => button.classList.toggle("active", button.dataset.view === activeView));
-  const views = { overview: overviewView, buildings: buildingsView, research: researchView, career: careerView, shipyard: shipyardView, defense: defenseView, galaxy: galaxyView, events: eventsView, messages: messagesView, feedback: feedbackView, players: playersView, log: logView, economy: economyView, fleets: fleetsView, simulator: simulatorView, ranking: rankingView, statistics: statisticsView, techtree: techtreeView, help: helpView };
+  $("#nav button").forEach((button) => button.classList.toggle("active", button.dataset.view === activeView));
+  if ($("#mobile-section")) $("#mobile-section").value = activeView;
+  const views = { overview: overviewView, buildings: buildingsView, research: researchView, career: careerView, shipyard: shipyardView, defense: defenseView, galaxy: galaxyView, events: eventsView, messages: messagesView, feedback: feedbackView, players: playersView, log: logView, economy: economyWithHistoryView, imperium: imperiumView, alliance: allianceView, market: marketView, profile: profileView, goals: goalsView, fleets: fleetsView, simulator: simulatorView, ranking: rankingView, statistics: statisticsView, techtree: techtreeView, help: helpView };
   const dailyExpanded = Boolean(content.querySelector(".daily-progress")?.open);
   const nextContent = (state.buildBoostUntil > Date.now() ? `<div class="boost-banner">⚡ Bauboost aktiv · ${formatDuration(state.buildBoostUntil - Date.now())} · 20× Tempo für Gebäude, Forschung und Schiffe</div>` : "") + views[activeView]();
   if (live) patchLiveContent(content, nextContent);
@@ -2046,7 +2198,7 @@ function startTransfer() {
   transferDraft = {destination:"",metal:0,crystal:0,tritium:0};
   render(); save({ quiet:true });
 }
-function pay(cost) { for (const resource of Object.keys(RESOURCE_LABELS)) state.resources[resource] = Math.max(0, state.resources[resource] - (cost[resource] || 0)); }
+function pay(cost) { for (const resource of Object.keys(RESOURCE_LABELS)) state.resources[resource] = Math.max(0, state.resources[resource] - (cost[resource] || 0)); recordEconomy(state,"spent",cost); }
 function toast(message, error = false) {
   const element = document.createElement("div");
   element.className = `toast${error ? " error" : ""}`;
@@ -2065,8 +2217,10 @@ $("#nav").addEventListener("click", (event) => {
   if (["overview", "ranking"].includes(activeView)) fetchLeaderboard();
   if (activeView === "galaxy") fetchGalaxy({ force: true });
   if (activeView === "events") fetchEvents({ force: true });
+  if (communityViews.includes(activeView)) fetchCommunity(true);
 });
 content.addEventListener("input", event => {
+  handleCommunityInput(event);
   if (event.target.id === "feedback-body") feedbackDraft = event.target.value;
   if (event.target.closest("#message-compose")) {
     if (event.target.name === "recipient") messageRecipient = event.target.value;
@@ -2102,6 +2256,7 @@ content.addEventListener("input", event => {
   if (event.target.id === "transfer-destination") transferDraft.destination = event.target.value;
 });
 content.addEventListener("change", event => {
+  handleCommunityChange(event);
   const key = event.target.dataset.productionLoad;
   if (!key || !Object.hasOwn(RESOURCE_LABELS, key)) return;
   if (IS_DEMO || isSaving || actionBusy) { render(); return; }
@@ -2112,6 +2267,7 @@ content.addEventListener("change", event => {
 });
 content.addEventListener("submit", event => {
   if (IS_DEMO) { event.preventDefault(); toast("Für diese Aktion brauchst du einen Account."); return; }
+  if (handleCommunitySubmit(event)) return;
   if (event.target.id === "feedback-form") { event.preventDefault(); submitFeedback(event.target); return; }
   if (event.target.id === "mailbox-search-form") { event.preventDefault(); mailboxSearch = mailboxSearchDraft.trim(); mailboxSelection.clear(); render(); }
   if (event.target.id === "message-compose") { event.preventDefault(); sendPlayerMessage(event.target); }
@@ -2154,6 +2310,7 @@ content.addEventListener("wheel", event => {
 content.addEventListener("click", (event) => {
   const button = event.target.closest("button");
   if (!button || button.disabled) return;
+  if (handleCommunityClick(event)) return;
   if (IS_DEMO && !Object.keys(button.dataset).some(key => DEMO_ACTIONS.has(key))) {
     toast("Für diese Aktion brauchst du einen Account.");
     return;
@@ -2195,6 +2352,7 @@ content.addEventListener("click", (event) => {
     if (button.dataset.focusEntity) content.querySelector(`.entity-card--${button.dataset.focusEntity}`)?.scrollIntoView({ block: "center", behavior: "instant" });
     if (activeView === "galaxy") fetchGalaxy({force:true});
     if (activeView === "events") fetchEvents({force:true});
+    if (communityViews.includes(activeView)) fetchCommunity(true);
     return;
   }
   if (button.dataset.openSpyTarget) { openSpyTarget(button.dataset.openSpyTarget); return; }
@@ -2427,6 +2585,7 @@ setInterval(() => {
   if (["overview", "ranking"].includes(activeView)) fetchLeaderboard();
   if (activeView === "galaxy") fetchGalaxy();
   if (activeView === "events" || state.eventFlights?.length) fetchEvents();
+  if (communityViews.includes(activeView)) fetchCommunity();
 }, 1000);
 document.addEventListener("visibilitychange", () => {
   if (!state) return;
