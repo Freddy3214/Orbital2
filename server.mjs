@@ -13,6 +13,7 @@ import { requestLocale } from "./locale.mjs";
 import {atomicJsonWriter} from "./storage.mjs";
 import {parseCookies,readJsonBody,createRequestGuard} from "./request-safety.mjs";
 import { createAnalytics } from "./analytics.mjs";
+import { createFeedbackService } from "./feedback.mjs";
 import { createEventWorld, refreshEventWorld, publicEventWorld, startEventFlight, settleEventFlights } from "./galaxy-events.mjs";
 
 const rawScrypt = promisify(scryptCallback);
@@ -29,6 +30,7 @@ const port = Number(process.env.PORT || 4173);
 const { Pool } = pg;
 const pool = process.env.DATABASE_URL ? new Pool({ connectionString: process.env.DATABASE_URL }) : null;
 const sessions = new Map();
+const feedback = createFeedbackService({ pool, filePath: process.env.FEEDBACK_FILE || join(dirname(accountFile), "feedback.json") });
 const sessionLifetime = 1000 * 60 * 60 * 24 * 30;
 const LEVEL_CAP = 100;
 const GALAXY_SPAN = 220;
@@ -1095,11 +1097,12 @@ function activeSession(request) {
     if (id) sessions.delete(id);
     return null;
   }
+  session.lastSeen = Date.now();
   return { id, ...session };
 }
 function issueSession(response, key) {
   const id = randomBytes(32).toString("base64url");
-  sessions.set(id, { key, expiresAt: Date.now() + sessionLifetime });
+  sessions.set(id, { key, lastSeen: Date.now(), expiresAt: Date.now() + sessionLifetime });
   const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
   response.setHeader("Set-Cookie", `of_session=${id}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.floor(sessionLifetime / 1000)}${secure}`);
 }
@@ -1406,9 +1409,27 @@ const server = createServer(async (request, response) => {
       const body = await readBody(request);
       return json(response, 201, await mutate(() => sendPlayerMessage(current.key, cleanUsername(body.recipient), body.subject, body.body)));
     }
+    if (["GET", "POST"].includes(request.method) && url.pathname === "/api/feedback") {
+      const current = await authenticatedAccount(request);
+      if (!current) return json(response, 401, { error: "Anmeldung erforderlich." });
+      if (request.method === "GET") {
+        if (!hasTestGrantAccess(current.account)) return json(response, 403, { error: "Kein Zugriff." });
+        return json(response, 200, await feedback.list());
+      }
+      const payload = await readBody(request);
+      const body = typeof payload.body === "string" ? payload.body.trim() : "";
+      if (body.length < 10 || body.length > 1200) return json(response, 400, { error: "Bitte 10 bis 1200 Zeichen eingeben." });
+      await feedback.submit(current.account.username, body);
+      return json(response, 201, { ok: true });
+    }
     if (request.method === "GET" && url.pathname === "/api/leaderboard") {
+      const viewer = await authenticatedAccount(request);
+      const showPresence = Boolean(viewer && hasTestGrantAccess(viewer.account));
+      const now = Date.now();
+      const online = new Set(showPresence ? [...sessions.values()].filter(session => session.expiresAt > now && now - session.lastSeen < 45000).map(session => session.key) : []);
       const ranking = (await allAccounts()).filter(account=>!npcConfig(account)).map((account) => ({
         commander: account.username, score: score(account.state), planets: account.state.planets?.length || 1,
+        ...(showPresence ? { online: online.has(accountKey(account.username)) } : {}),
       })).sort((a, b) => b.score - a.score || a.commander.localeCompare(b.commander, "de"));
       return json(response, 200, ranking);
     }
@@ -1561,11 +1582,15 @@ setInterval(() => {
   for (const [id, session] of sessions) if (session.expiresAt <= now) sessions.delete(id);
 }, 1000 * 60 * 15).unref();
 
+setInterval(() => { void feedback.flush().catch(() => {}); }, 60000).unref();
+
 export { server, resolveDuePvpFlights, advanceNpcWorld };
 storageReady.then(async () => {
   await applyLordFredoCredit();
   await mutate(()=>advanceNpcWorld(Date.now(),false));
   await eventsReady;
+  await feedback.ready;
+  void feedback.flush().catch(() => {});
   server.listen(port, process.env.HOST || "0.0.0.0", () => console.log(`Orbital Foundry is live at http://localhost:${port}`));
 }).catch((error) => {
   console.error("Database initialization failed", error);
