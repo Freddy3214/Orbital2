@@ -2012,7 +2012,7 @@ function render({ live = false } = {}) {
   $(".planet-card strong").textContent = activePlanet().name;
   $(".planet-card .eyebrow").textContent = activePlanet().homeworld ? "HEIMATWELT" : "KOLONIE";
   $(".planet-card span:not(.eyebrow)").textContent = activePlanet().coordinates;
-  $("#nav button").forEach((button) => button.classList.toggle("active", button.dataset.view === activeView));
+  $$("#nav button").forEach((button) => button.classList.toggle("active", button.dataset.view === activeView));
   if ($("#mobile-section")) $("#mobile-section").value = activeView;
   const views = { overview: overviewView, buildings: buildingsView, research: researchView, career: careerView, shipyard: shipyardView, defense: defenseView, galaxy: galaxyView, events: eventsView, messages: messagesView, feedback: feedbackView, players: playersView, log: logView, economy: economyWithHistoryView, imperium: imperiumView, alliance: allianceView, market: marketView, profile: profileView, goals: goalsView, fleets: fleetsView, simulator: simulatorView, ranking: rankingView, statistics: statisticsView, techtree: techtreeView, help: helpView };
   const dailyExpanded = Boolean(content.querySelector(".daily-progress")?.open);
