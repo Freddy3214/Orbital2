@@ -971,6 +971,29 @@ function restoreTheme() {
   try { theme = localStorage.getItem(themePreferenceKey()) || "sand"; } catch {}
   applyTheme(theme);
 }
+function queueFeedbackInvite() {
+  const show = () => {
+    const english = locale().startsWith("en");
+    const dialog = document.createElement("dialog");
+    dialog.className = "offline-receipt feedback-invite";
+    dialog.setAttribute("aria-labelledby","feedback-invite-title");
+    dialog.innerHTML = `<span class="eyebrow">ORBITAL FOUNDRY</span>
+      <h2 id="feedback-invite-title">${english?"We welcome your feedback!":"Wir freuen uns auf dein Feedback!"}</h2>
+      <p>${english?"Have an idea or suggestion? Use the Feedback tab in the side menu to send it directly to the game team.":"Hast du eine Idee oder einen Verbesserungsvorschlag? Über den Feedback-Reiter im Seitenmenü kannst du ihn direkt an das Spielteam schicken."}</p>
+      <div class="feedback-invite-actions"><button type="button" class="primary-button" data-open-feedback>${english?"Open feedback":"Feedback öffnen"}</button>
+      <form method="dialog"><button class="secondary-button">${english?"Close":"Schließen"}</button></form></div>`;
+    dialog.querySelector("[data-open-feedback]").addEventListener("click",()=>{
+      dialog.close();
+      $("#nav button[data-view='feedback']")?.click();
+    });
+    dialog.addEventListener("close",()=>dialog.remove(),{once:true});
+    document.body.append(dialog);
+    dialog.showModal();
+  };
+  const existing = document.querySelector("dialog[open]");
+  if (existing) existing.addEventListener("close",show,{once:true});
+  else show();
+}
 function openGame(payload) {
   state = payload.state;
   canGrantTestResources = Boolean(payload.capabilities?.testGrant);
@@ -998,6 +1021,7 @@ function openGame(payload) {
     dialog.innerHTML = `<h2>Willkommen zurück, ${escapeHtml(state.commander)}.</h2><p>Deine Kolonien haben während deiner Abwesenheit produziert:</p><div class="receipt-resources">${Object.keys(RESOURCE_LABELS).map(key => `<div>${resourceIconMarkup(key,"resource-icon--inline")}<strong>+${formatNumber(receipt[key])}</strong><span>${RESOURCE_LABELS[key]}</span></div>`).join("")}</div><p>Über alle Planeten, nach Lagergrenzen. Transporte und Beute sind hier nicht enthalten.</p><p>${completedOffline} Bau-, Forschungs- oder Werftaufträge während deiner Abwesenheit abgeschlossen.</p><form method="dialog"><button class="primary-button" autofocus>Zur Kommandobrücke →</button></form>`;
     document.body.append(dialog); dialog.addEventListener("close",()=>dialog.remove(),{once:true}); dialog.showModal();
   }
+  if (!IS_DEMO && payload.showFeedbackInvite) queueFeedbackInvite();
 }
 async function enterGame(name, password) {
   const button = $("#start-button");
