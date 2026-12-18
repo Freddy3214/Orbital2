@@ -14,6 +14,8 @@ import {atomicJsonWriter} from "./storage.mjs";
 import {parseCookies,readJsonBody,createRequestGuard} from "./request-safety.mjs";
 import { createAnalytics } from "./analytics.mjs";
 import { createFeedbackService } from "./feedback.mjs";
+import { activity, updateEngagement, cleanEconomyHistory } from "./public/engagement.js";
+import { emptyCommunity, communityAction, communitySnapshot } from "./community.mjs";
 import { isNpcRaidFavorable } from "./npc-policy.mjs";
 import { createEventWorld, refreshEventWorld, publicEventWorld, startEventFlight, settleEventFlights } from "./galaxy-events.mjs";
 
@@ -124,12 +126,12 @@ function normalizeAccount(account) {
 
 const NPC_HOUR = 60 * 60_000;
 const NPC_FACTIONS = [
-  { id:"scrappers", name:"NPC Schrottsammler", world:"Rosthafen", tier:1, passive:true, offset:[5,4] },
-  { id:"miners", name:"NPC Freie Schürfer", world:"Staubgrube", tier:1, passive:true, offset:[-6,3] },
-  { id:"corsairs", name:"NPC Nebelkorsaren", world:"Nebelbucht", tier:2, offset:[8,-5] },
-  { id:"marauders", name:"NPC Grenzplünderer", world:"Schattenlager", tier:2, offset:[-8,-5] },
-  { id:"syndicate", name:"NPC Eisensyndikat", world:"Eisenwacht", tier:3, offset:[3,10] },
-  { id:"legion", name:"NPC Aschelegion", world:"Aschefeste", tier:3, offset:[-3,-10] },
+  { id:"scrappers", name:"NPC Schrottsammler", world:"Rosthafen", role:"Sammler", tier:1, passive:true, offset:[5,4] },
+  { id:"miners", name:"NPC Freie Schürfer", world:"Staubgrube", role:"Händler", tier:1, passive:true, offset:[-6,3] },
+  { id:"corsairs", name:"NPC Nebelkorsaren", world:"Nebelbucht", role:"Rivale", tier:2, offset:[8,-5] },
+  { id:"marauders", name:"NPC Grenzplünderer", world:"Schattenlager", role:"Plünderer", tier:2, offset:[-8,-5] },
+  { id:"syndicate", name:"NPC Eisensyndikat", world:"Eisenwacht", role:"Rivale", tier:3, offset:[3,10] },
+  { id:"legion", name:"NPC Aschelegion", world:"Aschefeste", role:"Rivale", tier:3, offset:[-3,-10] },
 ];
 function npcConfig(account) {
   return NPC_FACTIONS.find(config => account?.id === `npc-${config.id}`);
@@ -167,6 +169,21 @@ function replenishNpc(account, now) {
   const factor = [0,1,3,8][config.tier];
   for (const [key,cap] of Object.entries({metal:30000*factor,crystal:18000*factor,tritium:9000*factor}))
     planet.resources[key] = Math.min(cap,Math.max(0,Number(planet.resources[key])||0) + hours*cap*.1);
+  if (config.passive && (!meta.lastRoutineAt || now-meta.lastRoutineAt >= 12*NPC_HOUR)) {
+    if (config.role === "Händler") {
+      const exchanged = Math.floor(asWholeNumber(planet.resources.metal)*.02);
+      planet.resources.metal -= exchanged;
+      planet.resources.tritium += Math.floor(exchanged/2);
+    } else if (config.role === "Sammler") {
+      const field = state.debrisFields?.[planet.id];
+      if (field) for (const key of ["metal","crystal"]) {
+        const recovered = Math.floor(asWholeNumber(field[key])*.5);
+        field[key] -= recovered;
+        planet.resources[key] += recovered;
+      }
+    }
+    meta.lastRoutineAt = now;
+  }
   meta.updatedAt = Math.max(meta.updatedAt,now);
   planet.resources.lastUpdate = now;
   // Replacements take six hours and include ships already in flight.
@@ -325,6 +342,54 @@ async function initializeStorage() {
   `);
 }
 const storageReady = initializeStorage();
+const communityFile = process.env.COMMUNITY_FILE || join(dirname(accountFile), "community.json");
+const writeCommunity = atomicJsonWriter(communityFile);
+let localCommunity = null;
+const communityReady = (async () => {
+  await storageReady;
+  if (pool) {
+    await pool.query("CREATE TABLE IF NOT EXISTS community_world (id TEXT PRIMARY KEY, state JSONB NOT NULL)");
+    await pool.query("INSERT INTO community_world (id,state) VALUES ('main',$1::jsonb) ON CONFLICT (id) DO NOTHING",[JSON.stringify(emptyCommunity())]);
+  } else {
+    try { localCommunity = JSON.parse(await readFile(communityFile,"utf8")); }
+    catch (error) { if (error.code !== "ENOENT") throw error; localCommunity = emptyCommunity(); }
+  }
+})();
+async function readCommunity() {
+  await communityReady;
+  return pool ? (await pool.query("SELECT state FROM community_world WHERE id='main'")).rows[0].state : structuredClone(localCommunity);
+}
+async function runCommunityAction(actorId, action, input) {
+  await communityReady;
+  return mutate(async () => {
+    if (pool) {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const world = (await client.query("SELECT state FROM community_world WHERE id='main' FOR UPDATE")).rows[0].state;
+        const accounts = (await client.query("SELECT * FROM accounts ORDER BY id FOR UPDATE")).rows.map(accountFromRow).filter(a=>!npcConfig(a));
+        const touched = communityAction(world,accounts,actorId,action,input);
+        for (const a of touched) await client.query("UPDATE accounts SET state=$2::jsonb WHERE id=$1",[a.id,JSON.stringify(a.state)]);
+        await client.query("UPDATE community_world SET state=$1::jsonb WHERE id='main'",[JSON.stringify(world)]);
+        await client.query("COMMIT");
+        return {state:accounts.find(a=>a.id===actorId).state, community:communitySnapshot(world,accounts,actorId,score)};
+      } catch (error) { await client.query("ROLLBACK"); throw error; }
+      finally { client.release(); }
+    }
+    const database = await loadLocalDatabase();
+    const accounts = Object.values(database.accounts).map(normalizeAccount).filter(a=>!npcConfig(a));
+    const world = structuredClone(localCommunity);
+    communityAction(world,accounts,actorId,action,input);
+    await saveLocalDatabase(database);
+    await writeCommunity(world);
+    localCommunity = world;
+    return {state:accounts.find(a=>a.id===actorId).state, community:communitySnapshot(world,accounts,actorId,score)};
+  });
+}
+function recordGameProgress(state,kind,target,now=Date.now()) {
+  recordProgress(state,kind,target,now);
+  activity(state,kind,1,now);
+}
 const analytics = createAnalytics({ pool, filePath: process.env.ANALYTICS_FILE || join(root, "data", "traffic.json"), getAccounts: allAccounts, isTestAccount: hasTestGrantAccess, ipHashKey: process.env.ANALYTICS_HASH_KEY || "" });
 const eventFile = process.env.EVENT_FILE || join(dirname(accountFile), "galaxy-events.json");
 const writeEventFile = atomicJsonWriter(eventFile);
@@ -434,6 +499,15 @@ async function updateAccountState(key, state) {
     tradeXp: Math.max(asWholeNumber(previous.state.career?.tradeXp), asWholeNumber(state.career?.tradeXp)),
   };
   state.progression = previous.state.progression || {};
+  updateEngagement(previous.state,state,score(state));
+  const today = new Date().toISOString().slice(0,10);
+  const point = state.engagement.scoreHistory.at(-1);
+  if (point?.day === today && !point.rank) {
+    const mine = score(state);
+    const others = (await allAccounts()).filter(a=>!npcConfig(a) && accountKey(a.username)!==key);
+    point.rank = 1 + others.filter(a=>score(a.state)>mine || (score(a.state)===mine && a.username.localeCompare(state.commander,"de")<0)).length;
+  }
+  state.economyHistory = cleanEconomyHistory(state.economyHistory);
   state.debrisFields = previous.state.debrisFields || {};
   state.buildBoostUntil = previous.state.buildBoostUntil || 0;
   state.buildBoostFrom = previous.state.buildBoostFrom || 0;
@@ -683,7 +757,7 @@ function publicGalaxyRecord(account, observer = null) {
     own: account.id === observer?.id,
     debris: account.state.debrisFields?.[planet.id] || { metal: 0, crystal: 0 },
     npc: Boolean(npcConfig(account)),
-    npcTier: npcConfig(account)?.tier,
+    npcTier: npcConfig(account)?.tier, npcRole: npcConfig(account)?.role,
     npcPassive: Boolean(npcConfig(account)?.passive),
     planetId: account.id === observer?.id ? planet.id : undefined,
     position,
@@ -730,7 +804,7 @@ function galaxySystems(contacts, observer) {
           debris: contact.debris || null,
           free: Boolean(contact.free),
           own: Boolean(contact.own), planetId: contact.planetId,
-          npc: Boolean(contact.npc), npcTier: contact.npcTier, npcPassive: contact.npcPassive,
+          npc: Boolean(contact.npc), npcTier: contact.npcTier, npcPassive: contact.npcPassive, npcRole: contact.npcRole,
           empty: false,
         };
       }
@@ -985,15 +1059,15 @@ function settlePvpFlight(attacker, defender, flightId, now) {
           if (field) field[resource] = asWholeNumber(field[resource]) - amount;
           remaining -= amount;
         }
-        if (flight.loot.metal + flight.loot.crystal > 0) recordProgress(attacker.state,"salvage",flight.id,now);
+        if (flight.loot.metal + flight.loot.crystal > 0) recordGameProgress(attacker.state,"salvage",flight.id,now);
         addNotification(attacker.state, "combat", "Bergungsbericht", `Trümmerfeld bei ${targetPlanet.name}: ${flight.loot.metal} Metall und ${flight.loot.crystal} Kristall geborgen. Lieferung nach Rückkehr.`);
       } else if (flight.kind === "spy") {
         const report = spyReportFor(attacker, target, flight.fleet.spyProbe);
-        recordProgress(attacker.state,"scout",signalId(target),now);
+        recordGameProgress(attacker.state,"scout",signalId(target),now);
         flight.survivors = { spyProbe: Math.max(0, flight.fleet.spyProbe - report.lost) };
       } else {
         const result = prepareRaid(attacker, target, flight.fleet, Object.hasOwn(flight,"attackerCareer") ? flight.attackerCareer : attacker.state.career?.path);
-        if (result.won) recordProgress(attacker.state,"victory",flight.id,now);
+        if (result.won) recordGameProgress(attacker.state,"victory",flight.id,now);
         flight.survivors = result.survivors;
         flight.loot = result.loot;
       }
@@ -1387,6 +1461,16 @@ const server = createServer(async (request, response) => {
       const liveAccount = await mutate(() => withEventAccount(current.key));
       return json(response, 200, { user: publicAccount(current.account), state: liveAccount.state, capabilities: { testGrant: hasTestGrantAccess(current.account) } });
     }
+    if (["GET","POST"].includes(request.method) && url.pathname === "/api/community") {
+      const current = await authenticatedAccount(request);
+      if (!current) return json(response,401,{error:"Anmeldung erforderlich."});
+      if (request.method === "GET") {
+        const [world,accounts] = await Promise.all([readCommunity(),allAccounts()]);
+        return json(response,200,communitySnapshot(world,accounts.filter(a=>!npcConfig(a)),current.account.id,score));
+      }
+      const body = await readBody(request);
+      return json(response,200,await runCommunityAction(current.account.id,String(body.action||""),body));
+    }
     if (request.method === "GET" && url.pathname === "/api/state") {
       const current = await authenticatedAccount(request);
       if (!current) return json(response, 401, { error: "Anmeldung erforderlich" });
@@ -1654,6 +1738,7 @@ storageReady.then(async () => {
   await applyLordFredoCredit();
   await mutate(()=>advanceNpcWorld(Date.now(),false));
   await eventsReady;
+  await communityReady;
   await feedback.ready;
   void feedback.flush().catch(() => {});
   server.listen(port, process.env.HOST || "0.0.0.0", () => console.log(`Orbital Foundry is live at http://localhost:${port}`));
