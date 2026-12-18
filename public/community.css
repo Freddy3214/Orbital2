@@ -1,0 +1,29 @@
+.community-panel { margin: 0 0 16px; }
+.community-line { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid #ffffff20; }
+.community-line strong { flex:1 1 160px; }
+.community-line span, .community-panel small { color:#b9c6cc; }
+.community-panel form { display:flex; flex-wrap:wrap; gap:10px; margin:12px 0; }
+.community-panel input, .community-panel select, .mobile-section-picker select { color:inherit; background:#17212a; border:1px solid #897654; border-radius:8px; padding:9px; font:inherit; min-width:0; }
+.community-form-grid { display:grid !important; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); align-items:end; }
+.community-form-grid label, .community-panel>label { display:grid; gap:5px; }
+.community-chat { max-height:320px; overflow:auto; padding:8px; background:#10192388; border-radius:8px; }
+.community-chat p { padding:8px; margin:0; border-bottom:1px solid #ffffff18; overflow-wrap:anywhere; }
+.community-badges { display:flex; flex-wrap:wrap; gap:8px; }
+.community-badges span { padding:7px 10px; border:1px solid #bca16c; border-radius:20px; color:#ffe1a6; }
+.community-bars { display:flex; align-items:end; height:100px; gap:3px; border-bottom:1px solid #897654; }
+.community-bars div { flex:1; background:linear-gradient(#e1bb76,#735c3a); border-radius:3px 3px 0 0; }
+.economy-chart { display:block; width:100%; height:130px; margin:15px 0; background:repeating-linear-gradient(to bottom,#ffffff16 0 1px,transparent 1px 25%); }
+.economy-chart polyline { fill:none; stroke-width:1.6; vector-effect:non-scaling-stroke; }
+.mobile-section-picker { display:none; }
+@media(max-width:900px) {
+  .mobile-section-picker { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:10px; }
+  .sidebar #nav { display:none; }
+  .mobile-section-picker select, .community-panel input, .community-panel select, .community-panel button { min-height:44px; }
+  .sidebar-invite { margin-top:8px; }
+}
+@media(max-width:600px) {
+  .community-line { align-items:flex-start; }
+  .community-panel { padding:12px; }
+  .community-form-grid { grid-template-columns:1fr; }
+  .community-panel form > input { width:100%; }
+}
